@@ -44,6 +44,7 @@
 		C1EC244C48F230D7E5E786E4 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 650AB058FB9F05160ED805AF /* ProfileView.swift */; };
 		DCB2FAF5D228767D8BCEBCDF /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEC9709ED186C2AD6C42B6E /* SearchView.swift */; };
 		604D827C331F676913C0E680 /* WatchedListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D662347B6F2A015FA0C0AE8 /* WatchedListView.swift */; };
+		D1A0F003722EC275C8049939 /* VLCKitSPM in Frameworks */ = {isa = PBXBuildFile; productRef = 111382860F704B4160CE6924 /* VLCKitSPM */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -93,6 +94,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D1A0F003722EC275C8049939 /* VLCKitSPM in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -176,6 +178,9 @@
 			dependencies = (
 			);
 			name = StreamCastApp;
+			packageProductDependencies = (
+				111382860F704B4160CE6924 /* VLCKitSPM */,
+			);
 			productName = StreamCastApp;
 			productReference = 074B97C2A291FF8C57EFC1A1 /* StreamCastApp.app */;
 			productType = "com.apple.product-type.application";
@@ -199,6 +204,9 @@
 				Base,
 			);
 			mainGroup = 518DA81DB9B99529C0C0AEBE;
+			packageReferences = (
+				E2FEACE16F0341C23D83AD60 /* XCRemoteSwiftPackageReference "vlckit-spm" */,
+			);
 			productRefGroup = 2F3A6B1E78F896718625FF06 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -344,6 +352,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		E2FEACE16F0341C23D83AD60 /* XCRemoteSwiftPackageReference "vlckit-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/tylerjonesio/vlckit-spm.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.6.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		111382860F704B4160CE6924 /* VLCKitSPM */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E2FEACE16F0341C23D83AD60 /* XCRemoteSwiftPackageReference "vlckit-spm" */;
+			productName = VLCKitSPM;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 9E02A3A835D1CF756437A79C /* Project object */;
 }

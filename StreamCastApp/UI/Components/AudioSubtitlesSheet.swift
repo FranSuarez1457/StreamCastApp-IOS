@@ -1,10 +1,9 @@
 import SwiftUI
-import AVFoundation
 
 struct PlayerTrackOption: Identifiable, Hashable {
     let id: String
+    let trackIndex: Int32
     let name: String
-    let option: AVMediaSelectionOption?
     let isSelected: Bool
 }
 
