@@ -1,0 +1,391 @@
+import SwiftUI
+
+struct MediaDetailView: View {
+    let item: MediaItem
+
+    @EnvironmentObject var router: AppRouter
+    @EnvironmentObject var supabase: SupabaseClient
+
+    @State private var synopsis: String = ""
+    @State private var genres: String = ""
+    @State private var year: String = ""
+    @State private var runtimeText: String = ""
+    @State private var ratingText: String = ""
+    @State private var providers: [String] = []
+    @State private var recommendations: [MediaItem] = []
+
+    @State private var seasonTitles: [String] = []
+    @State private var selectedSeason = 1
+    @State private var episodes: [Episode] = []
+    @State private var selectedTab = 0 // 0: Episodios / Sugerencias, 1: Sugerencias
+
+    @State private var isFavorite = false
+    @State private var isWatched = false
+    @State private var imdbId: String? = nil
+
+    @State private var streams: [StreamOption] = []
+    @State private var isLoadingStreams = false
+    @State private var showStreamSheet = false
+    @State private var showAddToListSheet = false
+    @State private var userLists: [UserListRecord] = []
+    @State private var statusBanner: String? = nil
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // Cabecera Backdrop
+                ZStack(alignment: .bottomLeading) {
+                    AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: Rectangle().fill(Color.darkCard)
+                        }
+                    }
+                    .frame(height: 260)
+                    .clipped()
+
+                    LinearGradient(
+                        colors: [.clear, Color.darkBackground.opacity(0.8), Color.darkBackground],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.title)
+                            .font(.title.bold())
+                            .foregroundStyle(Color.textPrimary)
+
+                        HStack(spacing: 10) {
+                            if !year.isEmpty { Text(year) }
+                            if !runtimeText.isEmpty { Text(runtimeText) }
+                            if !ratingText.isEmpty {
+                                Text("★ \(ratingText)")
+                                    .foregroundStyle(Color.goldYellow)
+                                    .bold()
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Color.textSecondary)
+
+                        if !genres.isEmpty {
+                            Text(genres)
+                                .font(.caption)
+                                .foregroundStyle(Color.primaryAccentGlow)
+                        }
+                    }
+                    .padding(16)
+                }
+
+                // Botones principales
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await loadStreamsAndShow() }
+                    } label: {
+                        Label(item.isMovie ? "Reproducir" : "Ver fuentes", systemImage: "play.fill")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.primaryAccentBright)
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+
+                    Button {
+                        Task { await toggleFavorite() }
+                    } label: {
+                        Image(systemName: isFavorite ? "heart.fill" : "heart")
+                            .foregroundStyle(isFavorite ? Color.secondaryAccent : .white)
+                            .padding(12)
+                            .amethystCard(cornerRadius: 10)
+                    }
+
+                    Button {
+                        Task { await toggleWatched() }
+                    } label: {
+                        Image(systemName: isWatched ? "checkmark.circle.fill" : "checkmark.circle")
+                            .foregroundStyle(isWatched ? Color.accentTeal : .white)
+                            .padding(12)
+                            .amethystCard(cornerRadius: 10)
+                    }
+
+                    Button {
+                        Task {
+                            userLists = (try? await supabase.getUserLists()) ?? []
+                            showAddToListSheet = true
+                        }
+                    } label: {
+                        Image(systemName: "text.badge.plus")
+                            .foregroundStyle(.white)
+                            .padding(12)
+                            .amethystCard(cornerRadius: 10)
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                if let statusBanner {
+                    Text(statusBanner)
+                        .font(.caption)
+                        .foregroundStyle(Color.accentTeal)
+                        .padding(.horizontal, 16)
+                }
+
+                // Sinopsis
+                if !synopsis.isEmpty {
+                    Text(synopsis)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.textSecondary)
+                        .padding(.horizontal, 16)
+                }
+
+                // Proveedores en España
+                if !providers.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(providers, id: \.self) { prov in
+                                Text(prov)
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.darkCardElevated)
+                                    .foregroundStyle(Color.textPrimary)
+                                    .clipShape(Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+
+                // Episodios (si es serie)
+                if item.isSeries {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !seasonTitles.isEmpty {
+                            Picker("Temporada", selection: $selectedSeason) {
+                                ForEach(1...seasonTitles.count, id: \.self) { idx in
+                                    Text("Temporada \(idx)").tag(idx)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .padding(.horizontal, 16)
+                            .onChange(of: selectedSeason) { newSeason in
+                                Task { await loadSeasonEpisodes(newSeason) }
+                            }
+                        }
+
+                        LazyVStack(spacing: 10) {
+                            ForEach(episodes) { ep in
+                                EpisodeRowItemView(episode: ep) {
+                                    router.navigate(to: .episodeDetail(
+                                        seriesName: item.title,
+                                        seriesTmdbId: item.id,
+                                        posterUrl: item.posterUrl,
+                                        episode: ep
+                                    ))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+
+                // Sugerencias
+                if !recommendations.isEmpty {
+                    MediaHorizontalRow(title: "Sugerencias similares", items: recommendations) { rec in
+                        router.navigate(to: .mediaDetail(rec))
+                    }
+                }
+            }
+            .padding(.bottom, 30)
+        }
+        .background(Color.darkBackground)
+        .navigationTitle(item.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                AirPlayButton().frame(width: 28, height: 28)
+            }
+        }
+        .sheet(isPresented: $showStreamSheet) {
+            StreamSelectorSheet(
+                title: item.title,
+                streams: streams,
+                isLoading: isLoadingStreams,
+                onSelect: { option in
+                    Task { await playStreamOption(option) }
+                },
+                onDownload: item.isMovie ? { option in
+                    let result = DownloadManager.shared.startDownload(
+                        mediaId: item.id,
+                        title: item.title,
+                        subtext: "\(option.quality) • \(option.languageBadge)",
+                        posterUrl: item.posterUrl,
+                        videoUrl: option.videoUrl,
+                        type: "MOVIE"
+                    )
+                    switch result {
+                    case .success: statusBanner = "Descarga iniciada."
+                    case .failure(let err): statusBanner = err.localizedDescription
+                    }
+                } : nil
+            )
+        }
+        .sheet(isPresented: $showAddToListSheet) {
+            NavigationStack {
+                List(userLists) { list in
+                    Button(list.name) {
+                        Task {
+                            try? await supabase.addMediaToList(listId: list.id, item: item)
+                            showAddToListSheet = false
+                            statusBanner = "Añadido a \(list.name)"
+                        }
+                    }
+                    .listRowBackground(Color.darkCard)
+                }
+                .scrollContentBackground(.hidden)
+                .background(Color.darkBackground)
+                .navigationTitle("Añadir a lista")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cerrar") { showAddToListSheet = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
+        .task {
+            await loadAllDetails()
+        }
+    }
+
+    private func loadAllDetails() async {
+        synopsis = item.synopsis ?? ""
+        genres = item.info ?? ""
+        year = item.year ?? ""
+        ratingText = item.rating ?? ""
+
+        guard let tmdbId = item.tmdbId else { return }
+
+        if item.isSeries {
+            if let details = try? await TmdbClient.shared.fetchSeriesFullDetails(tmdbId: tmdbId) {
+                if !details.synopsis.isEmpty { synopsis = details.synopsis }
+                if !details.genres.isEmpty { genres = details.genres }
+                if !details.year.isEmpty { year = details.year }
+                seasonTitles = details.seasonTitles
+                await loadSeasonEpisodes(1)
+            }
+        } else {
+            if let details = try? await TmdbClient.shared.fetchMovieFullDetails(tmdbId: tmdbId) {
+                if !details.synopsis.isEmpty { synopsis = details.synopsis }
+                if !details.genres.isEmpty { genres = details.genres }
+                if !details.year.isEmpty { year = details.year }
+                if details.runtimeMinutes > 0 { runtimeText = "\(details.runtimeMinutes) min" }
+                if !details.rating.isEmpty { ratingText = details.rating }
+            }
+        }
+
+        async let provs = try? TmdbClient.shared.fetchWatchProviders(tmdbId: tmdbId, isSeries: item.isSeries)
+        async let recs = try? TmdbClient.shared.getRecommendations(tmdbId: tmdbId, isSeries: item.isSeries)
+        async let imdb = try? TmdbClient.shared.fetchImdbId(tmdbId: tmdbId, isSeries: item.isSeries)
+        async let favs = try? supabase.getFavorites()
+        async let watched = try? supabase.getWatched()
+
+        providers = (await provs) ?? []
+        recommendations = (await recs) ?? []
+        imdbId = await imdb
+        isFavorite = ((await favs) ?? []).contains { $0.id == item.id }
+        isWatched = ((await watched) ?? []).contains { $0.id == item.id }
+    }
+
+    private func loadSeasonEpisodes(_ season: Int) async {
+        guard let tmdbId = item.tmdbId else { return }
+        episodes = (try? await TmdbClient.shared.fetchSeasonEpisodes(tmdbId: tmdbId, seasonNumber: season)) ?? []
+    }
+
+    private func loadStreamsAndShow() async {
+        // Si ya está descargada offline, reproducir directamente
+        if let localDownload = DownloadManager.shared.isDownloaded(mediaId: item.id),
+           let localURL = DownloadManager.shared.localFileURL(for: localDownload) {
+            router.launchPlayer(
+                PlayerLaunchPayload(
+                    videoUrl: localURL.absoluteString,
+                    title: item.title,
+                    alternativeUrls: [],
+                    posterUrl: item.posterUrl,
+                    mediaId: item.id,
+                    mediaType: item.type,
+                    startPositionMs: 0,
+                    seriesImdbId: imdbId,
+                    seriesTmdbId: item.tmdbId,
+                    seasonNumber: nil,
+                    episodeNumber: nil,
+                    seriesTitle: nil
+                )
+            )
+            return
+        }
+
+        showStreamSheet = true
+        isLoadingStreams = true
+        streams = await StreamResolverClient.shared.fetchStreams(
+            imdbId: imdbId,
+            tmdbId: item.tmdbId,
+            isSeries: item.isSeries,
+            season: selectedSeason,
+            episode: 1,
+            realDebridKey: supabase.realDebridKey
+        )
+        isLoadingStreams = false
+    }
+
+    private func playStreamOption(_ option: StreamOption) async {
+        var finalUrl = option.videoUrl
+        if finalUrl.hasPrefix("magnet:") && !option.infoHash.isEmpty {
+            do {
+                finalUrl = try await StreamResolverClient.shared.resolveTorrentViaRealDebrid(
+                    infoHash: option.infoHash,
+                    apiKey: supabase.realDebridKey ?? ""
+                )
+            } catch {
+                statusBanner = error.localizedDescription
+                return
+            }
+        }
+
+        let alts = streams.filter { $0.videoUrl.hasPrefix("http") && $0.videoUrl != finalUrl }.prefix(4).map(\.videoUrl)
+        let savedPos = LocalStorageStore.shared.getMedia(byId: item.id)?.currentPositionMs ?? 0
+
+        router.launchPlayer(
+            PlayerLaunchPayload(
+                videoUrl: finalUrl,
+                title: item.title,
+                alternativeUrls: Array(alts),
+                posterUrl: item.posterUrl,
+                mediaId: item.id,
+                mediaType: item.type,
+                startPositionMs: savedPos,
+                seriesImdbId: imdbId,
+                seriesTmdbId: item.tmdbId,
+                seasonNumber: item.isSeries ? selectedSeason : nil,
+                episodeNumber: item.isSeries ? 1 : nil,
+                seriesTitle: item.isSeries ? item.title : nil
+            )
+        )
+    }
+
+    private func toggleFavorite() async {
+        isFavorite.toggle()
+        if isFavorite {
+            try? await supabase.addFavorite(item)
+        } else {
+            try? await supabase.removeFavorite(mediaId: item.id)
+        }
+    }
+
+    private func toggleWatched() async {
+        isWatched.toggle()
+        if isWatched {
+            await MediaRepository.shared.markAsWatched(item: item)
+        } else {
+            try? await supabase.removeWatched(mediaId: item.id)
+        }
+    }
+}
