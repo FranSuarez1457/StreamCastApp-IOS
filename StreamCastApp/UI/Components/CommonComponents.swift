@@ -139,64 +139,72 @@ struct HeroBannerView: View {
 
     var body: some View {
         if !items.isEmpty {
-            TabView(selection: $currentIndex) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    ZStack(alignment: .bottomLeading) {
-                        AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image
-                                    .resizable()
-                                    .scaledToFill()
-                            default:
-                                Rectangle().fill(Color.darkCard)
+            GeometryReader { geo in
+                TabView(selection: $currentIndex) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        ZStack(alignment: .bottomLeading) {
+                            AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                default:
+                                    Rectangle().fill(Color.darkCard)
+                                }
                             }
+                            .frame(width: geo.size.width, height: 320)
+                            .clipped()
+
+                            LinearGradient(
+                                colors: [.clear, Color.darkBackground.opacity(0.65), Color.darkBackground],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(width: geo.size.width, height: 320)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                if let badgeText {
+                                    Text(badgeText)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color.secondaryAccent)
+                                        .clipShape(Capsule())
+                                }
+                                Text(item.title)
+                                    .font(.title2.bold())
+                                    .foregroundStyle(Color.textPrimary)
+                                    .lineLimit(2)
+
+                                HStack(spacing: 10) {
+                                    if let year = item.year {
+                                        Text(year).font(.caption).foregroundStyle(Color.textSecondary)
+                                    }
+                                    if let rating = item.rating {
+                                        Text("★ \(rating)").font(.caption.bold()).foregroundStyle(Color.goldYellow)
+                                    }
+                                    if let info = item.info {
+                                        Text(info).font(.caption).foregroundStyle(Color.textSecondary).lineLimit(1)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 38)
+                            .frame(width: geo.size.width, alignment: .leading)
                         }
-                        .frame(height: 300)
+                        .frame(width: geo.size.width, height: 320)
                         .clipped()
-
-                        LinearGradient(
-                            colors: [.clear, Color.darkBackground.opacity(0.65), Color.darkBackground],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let badgeText {
-                                Text(badgeText)
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.secondaryAccent)
-                                    .clipShape(Capsule())
-                            }
-                            Text(item.title)
-                                .font(.title2.bold())
-                                .foregroundStyle(Color.textPrimary)
-                                .lineLimit(2)
-
-                            HStack(spacing: 10) {
-                                if let year = item.year {
-                                    Text(year).font(.caption).foregroundStyle(Color.textSecondary)
-                                }
-                                if let rating = item.rating {
-                                    Text("★ \(rating)").font(.caption.bold()).foregroundStyle(Color.goldYellow)
-                                }
-                                if let info = item.info {
-                                    Text(info).font(.caption).foregroundStyle(Color.textSecondary).lineLimit(1)
-                                }
-                            }
-                        }
-                        .padding(16)
+                        .contentShape(Rectangle())
+                        .onTapGesture { onItemClick(item) }
+                        .tag(index)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { onItemClick(item) }
-                    .tag(index)
                 }
+                .frame(width: geo.size.width, height: 320)
+                .tabViewStyle(.page(indexDisplayMode: .automatic))
             }
-            .frame(height: 300)
-            .tabViewStyle(.page(indexDisplayMode: .automatic))
+            .frame(height: 320)
             .onReceive(timer) { _ in
                 guard items.count > 1 else { return }
                 withAnimation {

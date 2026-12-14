@@ -34,47 +34,52 @@ struct MediaDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 // Cabecera Backdrop
-                ZStack(alignment: .bottomLeading) {
-                    AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
-                        switch phase {
-                        case .success(let img): img.resizable().scaledToFill()
-                        default: Rectangle().fill(Color.darkCard)
-                        }
-                    }
-                    .frame(height: 260)
-                    .clipped()
-
-                    LinearGradient(
-                        colors: [.clear, Color.darkBackground.opacity(0.8), Color.darkBackground],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.title)
-                            .font(.title.bold())
-                            .foregroundStyle(Color.textPrimary)
-
-                        HStack(spacing: 10) {
-                            if !year.isEmpty { Text(year) }
-                            if !runtimeText.isEmpty { Text(runtimeText) }
-                            if !ratingText.isEmpty {
-                                Text("★ \(ratingText)")
-                                    .foregroundStyle(Color.goldYellow)
-                                    .bold()
+                GeometryReader { geo in
+                    ZStack(alignment: .bottomLeading) {
+                        AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
+                            switch phase {
+                            case .success(let img): img.resizable().scaledToFill()
+                            default: Rectangle().fill(Color.darkCard)
                             }
                         }
-                        .font(.caption)
-                        .foregroundStyle(Color.textSecondary)
+                        .frame(width: geo.size.width, height: 260)
+                        .clipped()
 
-                        if !genres.isEmpty {
-                            Text(genres)
-                                .font(.caption)
-                                .foregroundStyle(Color.primaryAccentGlow)
+                        LinearGradient(
+                            colors: [.clear, Color.darkBackground.opacity(0.8), Color.darkBackground],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(width: geo.size.width, height: 260)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.title)
+                                .font(.title.bold())
+                                .foregroundStyle(Color.textPrimary)
+
+                            HStack(spacing: 10) {
+                                if !year.isEmpty { Text(year) }
+                                if !runtimeText.isEmpty { Text(runtimeText) }
+                                if !ratingText.isEmpty {
+                                    Text("★ \(ratingText)")
+                                        .foregroundStyle(Color.goldYellow)
+                                        .bold()
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(Color.textSecondary)
+
+                            if !genres.isEmpty {
+                                Text(genres)
+                                    .font(.caption)
+                                    .foregroundStyle(Color.primaryAccentGlow)
+                            }
                         }
+                        .padding(16)
+                        .frame(width: geo.size.width, alignment: .leading)
                     }
-                    .padding(16)
                 }
+                .frame(height: 260)
 
                 // Botones principales
                 HStack(spacing: 10) {

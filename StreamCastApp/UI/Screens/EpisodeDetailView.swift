@@ -18,14 +18,17 @@ struct EpisodeDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                AsyncImage(url: URL(string: episode.imageUrl ?? posterUrl ?? "")) { phase in
-                    switch phase {
-                    case .success(let img): img.resizable().scaledToFill()
-                    default: Rectangle().fill(Color.darkCard)
+                GeometryReader { geo in
+                    AsyncImage(url: URL(string: episode.imageUrl ?? posterUrl ?? "")) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default: Rectangle().fill(Color.darkCard)
+                        }
                     }
+                    .frame(width: geo.size.width, height: 220)
+                    .clipped()
                 }
                 .frame(height: 220)
-                .clipped()
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(seriesName)

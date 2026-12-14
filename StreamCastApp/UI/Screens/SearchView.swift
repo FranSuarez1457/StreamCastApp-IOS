@@ -175,52 +175,57 @@ private struct CollectionCardView: View {
     let collection: ExploreCollection
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            AsyncImage(url: URL(string: collection.imageUrl)) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .scaledToFill()
-                default:
-                    Rectangle().fill(Color.darkCard)
+        GeometryReader { geo in
+            ZStack(alignment: .bottomLeading) {
+                AsyncImage(url: URL(string: collection.imageUrl)) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    default:
+                        Rectangle().fill(Color.darkCard)
+                    }
                 }
-            }
-            .frame(height: 115)
-            .clipped()
+                .frame(width: geo.size.width, height: 115)
+                .clipped()
 
-            LinearGradient(
-                colors: [Color.black.opacity(0.25), Color.black.opacity(0.88)],
-                startPoint: .top,
-                endPoint: .bottom
+                LinearGradient(
+                    colors: [Color.black.opacity(0.25), Color.black.opacity(0.88)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(width: geo.size.width, height: 115)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(collection.tag)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primaryAccent.opacity(0.85))
+                        .clipShape(Capsule())
+
+                    Text(collection.title)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Text(collection.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(Color.textSecondary)
+                        .lineLimit(1)
+                }
+                .padding(10)
+                .frame(width: geo.size.width, alignment: .leading)
+            }
+            .frame(width: geo.size.width, height: 115)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
             )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(collection.tag)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primaryAccent.opacity(0.85))
-                    .clipShape(Capsule())
-
-                Text(collection.title)
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Text(collection.subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(Color.textSecondary)
-                    .lineLimit(1)
-            }
-            .padding(10)
         }
         .frame(height: 115)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
     }
 }
