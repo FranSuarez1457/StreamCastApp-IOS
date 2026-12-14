@@ -22,11 +22,11 @@ struct SearchView: View {
                         .onChange(of: state.query) { newValue in
                             searchTask?.cancel()
                             if newValue.trimmingCharacters(in: .whitespaces).isEmpty {
-                                if state.activeCollectionTitle == nil {
+                                if state.activeCollection == nil {
                                     state.results = []
                                 }
                             } else {
-                                state.activeCollectionTitle = nil
+                                state.activeCollection = nil
                                 searchTask = Task {
                                     try? await Task.sleep(nanoseconds: 350_000_000)
                                     if !Task.isCancelled {
@@ -35,10 +35,10 @@ struct SearchView: View {
                                 }
                             }
                         }
-                    if !state.query.isEmpty || state.activeCollectionTitle != nil {
+                    if !state.query.isEmpty || state.activeCollection != nil {
                         Button {
                             state.query = ""
-                            state.activeCollectionTitle = nil
+                            state.activeCollection = nil
                             state.results = []
                         } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -50,7 +50,7 @@ struct SearchView: View {
                 .amethystCard(cornerRadius: 12)
                 .padding(.horizontal, 16)
 
-                if state.query.isEmpty && state.activeCollectionTitle == nil {
+                if state.query.isEmpty && state.activeCollection == nil {
                     // Plataformas
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Plataformas")
@@ -90,27 +90,17 @@ struct SearchView: View {
                         .padding(.horizontal, 16)
                     }
 
-                    // Grid de colecciones
+                    // Grid de colecciones con imagen backdrop cinemática
                     let visibleCollections = state.collections.filter {
                         state.selectedCategory == "Todos" || $0.category == state.selectedCategory
                     }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        ForEach(visibleCollections, id: \.title) { col in
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(visibleCollections) { col in
                             Button {
-                                state.activeCollectionTitle = col.title
+                                state.activeCollection = col
                                 Task { await state.performSearch(reset: true) }
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(col.title)
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(Color.textPrimary)
-                                    Text(col.subtitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.textSecondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(14)
-                                .amethystCard(cornerRadius: 12)
+                                CollectionCardView(collection: col)
                             }
                             .buttonStyle(.plain)
                         }
@@ -118,14 +108,14 @@ struct SearchView: View {
                     .padding(.horizontal, 16)
                 } else {
                     // Resultados de búsqueda o colección
-                    if let colTitle = state.activeCollectionTitle {
+                    if let col = state.activeCollection {
                         HStack {
-                            Text(colTitle)
+                            Text(col.title)
                                 .font(.title3.bold())
                                 .foregroundStyle(Color.textPrimary)
                             Spacer()
                             Button("Volver") {
-                                state.activeCollectionTitle = nil
+                                state.activeCollection = nil
                                 state.results = []
                             }
                             .font(.subheadline)
@@ -178,5 +168,59 @@ struct SearchView: View {
         .background(Color.darkBackground)
         .navigationTitle("Explorar")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct CollectionCardView: View {
+    let collection: ExploreCollection
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: URL(string: collection.imageUrl)) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    Rectangle().fill(Color.darkCard)
+                }
+            }
+            .frame(height: 115)
+            .clipped()
+
+            LinearGradient(
+                colors: [Color.black.opacity(0.25), Color.black.opacity(0.88)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(collection.tag)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primaryAccent.opacity(0.85))
+                    .clipShape(Capsule())
+
+                Text(collection.title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(collection.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(Color.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(10)
+        }
+        .frame(height: 115)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 }

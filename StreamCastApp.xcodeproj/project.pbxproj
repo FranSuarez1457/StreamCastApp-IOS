@@ -44,6 +44,7 @@
 		C1EC244C48F230D7E5E786E4 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 650AB058FB9F05160ED805AF /* ProfileView.swift */; };
 		DCB2FAF5D228767D8BCEBCDF /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBEC9709ED186C2AD6C42B6E /* SearchView.swift */; };
 		604D827C331F676913C0E680 /* WatchedListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D662347B6F2A015FA0C0AE8 /* WatchedListView.swift */; };
+		8BC6D02E02787727AF838CE2 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E8C97E62B9AF6F42BD579C69 /* Assets.xcassets */; };
 		D1A0F003722EC275C8049939 /* VLCKitSPM in Frameworks */ = {isa = PBXBuildFile; productRef = 111382860F704B4160CE6924 /* VLCKitSPM */; };
 /* End PBXBuildFile section */
 
@@ -87,6 +88,7 @@
 		650AB058FB9F05160ED805AF /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		EBEC9709ED186C2AD6C42B6E /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		3D662347B6F2A015FA0C0AE8 /* WatchedListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchedListView.swift; sourceTree = "<group>"; };
+		E8C97E62B9AF6F42BD579C69 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -230,6 +232,7 @@
 				96E3766F180A1B00F1657995 /* Services */,
 				551C370210284FDB55F85DCC /* State */,
 				3EE6E31C39CB40FBBEB9E49F /* UI */,
+				E8C97E62B9AF6F42BD579C69 /* Assets.xcassets */,
 			);
 			path = StreamCastApp;
 			sourceTree = "<group>";
@@ -301,6 +304,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8BC6D02E02787727AF838CE2 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

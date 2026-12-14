@@ -292,41 +292,66 @@ final class TmdbClient {
     }
 
     // MARK: - Colecciones Explorar
-    func fetchExploreCollection(title: String, page: Int = 1) async throws -> [MediaItem] {
-        var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "language", value: "es-ES"),
-            URLQueryItem(name: "sort_by", value: "popularity.desc"),
-            URLQueryItem(name: "page", value: "\(page)")
-        ]
-        var endpoint = "/discover/movie"
-        var forcedType = "movie"
+    func fetchExploreCollection(collection: ExploreCollection, page: Int = 1) async throws -> [MediaItem] {
+        var collected: [MediaItem] = []
 
-        switch title {
-        case "Universo Marvel", "Superhéroes":
-            queryItems.append(URLQueryItem(name: "with_keywords", value: "9715|180547"))
-        case "Star Wars", "Ciencia Ficción":
-            queryItems.append(URLQueryItem(name: "with_genres", value: "878"))
-        case "Terror y Suspense":
-            queryItems.append(URLQueryItem(name: "with_genres", value: "27,53"))
-        case "Animación y Pixar":
-            queryItems.append(URLQueryItem(name: "with_genres", value: "16"))
-        case "Crimen y Mafia":
-            queryItems.append(URLQueryItem(name: "with_genres", value: "80"))
-        case "Navidad":
-            queryItems.append(URLQueryItem(name: "with_keywords", value: "207317"))
-        case "Halloween":
-            queryItems.append(URLQueryItem(name: "with_keywords", value: "3335"))
-        case "Anime":
-            endpoint = "/discover/tv"
-            forcedType = "serie"
-            queryItems.append(URLQueryItem(name: "with_genres", value: "16"))
-            queryItems.append(URLQueryItem(name: "with_original_language", value: "ja"))
-        default:
-            return try await searchMulti(query: title, page: page)
+        if page == 1 {
+            // 1. Colecciones oficiales TMDB (/collection/{id})
+            for cid in collection.collectionIds {
+                if let json = try? await fetchJSON(path: "/collection/\(cid)", queryItems: [URLQueryItem(name: "language", value: "es-ES")]),
+                   let parts = json["parts"] as? [[String: Any]] {
+                    collected.append(contentsOf: parts.compactMap { parseSingleItem($0, forcedType: "movie") })
+                }
+            }
+
+            // 2. Películas personalizadas (/movie/{id})
+            for mid in collection.customMovieIds {
+                if let json = try? await fetchJSON(path: "/movie/\(mid)", queryItems: [URLQueryItem(name: "language", value: "es-ES")]),
+                   let item = parseSingleItem(json, forcedType: "movie") {
+                    collected.append(item)
+                }
+            }
+
+            // 3. Series personalizadas (/tv/{id})
+            for tid in collection.customTvIds {
+                if let json = try? await fetchJSON(path: "/tv/\(tid)", queryItems: [URLQueryItem(name: "language", value: "es-ES")]),
+                   let item = parseSingleItem(json, forcedType: "serie") {
+                    collected.append(item)
+                }
+            }
         }
 
-        let json = try await fetchJSON(path: endpoint, queryItems: queryItems)
-        return parseMediaList(json, forcedType: forcedType)
+        // 4. Compañías o Géneros/Keywords (/discover/movie y /discover/tv)
+        let needsDiscover = !collection.companyIds.isEmpty || !collection.genreIds.isEmpty || !collection.keywordIds.isEmpty
+        if needsDiscover {
+            var q: [URLQueryItem] = [
+                URLQueryItem(name: "language", value: "es-ES"),
+                URLQueryItem(name: "sort_by", value: "popularity.desc"),
+                URLQueryItem(name: "page", value: "\(page)")
+            ]
+            if !collection.companyIds.isEmpty {
+                q.append(URLQueryItem(name: "with_companies", value: collection.companyIds.map(String.init).joined(separator: "|")))
+            }
+            if !collection.genreIds.isEmpty {
+                q.append(URLQueryItem(name: "with_genres", value: collection.genreIds))
+            }
+            if !collection.keywordIds.isEmpty {
+                q.append(URLQueryItem(name: "with_keywords", value: collection.keywordIds))
+            }
+            if !collection.withoutGenres.isEmpty {
+                q.append(URLQueryItem(name: "without_genres", value: collection.withoutGenres))
+            }
+
+            if let movieJson = try? await fetchJSON(path: "/discover/movie", queryItems: q) {
+                collected.append(contentsOf: parseMediaList(movieJson, forcedType: "movie"))
+            }
+            if collection.companyIds.isEmpty, let tvJson = try? await fetchJSON(path: "/discover/tv", queryItems: q) {
+                collected.append(contentsOf: parseMediaList(tvJson, forcedType: "serie"))
+            }
+        }
+
+        var seen = Set<String>()
+        return collected.filter { seen.insert($0.id).inserted }
     }
 
     // MARK: - Detalles de Película y Serie

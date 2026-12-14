@@ -88,16 +88,13 @@ struct PlatformItemView: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(spacing: 4) {
-                Text(platform.shortCode)
-                    .font(.headline.bold())
-                    .foregroundStyle(Color(hex: platform.accentHex))
-                Text(platform.name)
-                    .font(.caption2)
-                    .foregroundStyle(Color.textSecondary)
-                    .lineLimit(1)
+            ZStack {
+                Image(platform.assetName)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(10)
             }
-            .frame(width: 105, height: 64)
+            .frame(width: 110, height: 65)
             .amethystCard(cornerRadius: 12)
         }
         .buttonStyle(.plain)
