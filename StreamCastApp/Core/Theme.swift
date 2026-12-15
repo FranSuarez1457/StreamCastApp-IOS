@@ -26,6 +26,12 @@ extension Color {
     static let goldYellow = Color(hex: 0xFFD166)
     static let castOrange = Color(hex: 0xFF8C00)
 
+    /**
+     * Inicializa un color SwiftUI en espacio sRGB a partir de un valor hexadecimal entero.
+     *
+     * @param hex Valor hexadecimal de 24 bits en formato 0xRRGGBB.
+     * @param alpha Nivel de opacidad entre 0.0 (transparente) y 1.0 (opaco).
+     */
     init(hex: UInt, alpha: Double = 1.0) {
         self.init(
             .sRGB,
@@ -41,6 +47,12 @@ struct AmethystCardStyle: ViewModifier {
     var cornerRadius: CGFloat = 12
     var elevated: Bool = false
 
+    /**
+     * Aplica el estilo visual de tarjeta Amethyst Cinema con fondo oscuro, esquinas continuas y borde sutil.
+     *
+     * @param content Vista de contenido original sobre la que se aplica el modificador.
+     * @return Vista estilizada con fondo, recorte redondeado y contorno translúcido.
+     */
     func body(content: Content) -> some View {
         content
             .background(elevated ? Color.darkCardElevated : Color.darkCard)
@@ -53,6 +65,13 @@ struct AmethystCardStyle: ViewModifier {
 }
 
 extension View {
+    /**
+     * Modificador de conveniencia para aplicar el estilo de tarjeta Amethyst Cinema a cualquier vista.
+     *
+     * @param cornerRadius Radio de las esquinas redondeadas en puntos (por defecto 12).
+     * @param elevated Indica si debe utilizar el tono de tarjeta elevada (true) o estándar (false).
+     * @return Vista envuelta con AmethystCardStyle.
+     */
     func amethystCard(cornerRadius: CGFloat = 12, elevated: Bool = false) -> some View {
         modifier(AmethystCardStyle(cornerRadius: cornerRadius, elevated: elevated))
     }

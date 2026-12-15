@@ -10,8 +10,16 @@ final class StreamResolverClient {
         return URLSession(configuration: config)
     }()
 
+    /**
+     * Inicializador privado para garantizar el patrón singleton en StreamResolverClient.
+     */
     private init() {}
 
+    /**
+     * Devuelve un conjunto de streams públicos de prueba (HLS y MP4) usados como respaldo cuando no hay fuentes.
+     *
+     * @return Arreglo de StreamOption de demostración listos para reproducir.
+     */
     func getDemoStreams() -> [StreamOption] {
         [
             StreamOption(
@@ -41,6 +49,17 @@ final class StreamResolverClient {
         ]
     }
 
+    /**
+     * Busca fuentes reproducibles consultando servidores propios en Supabase y addons Stremio en paralelo.
+     *
+     * @param imdbId Identificador IMDb del título (prefijo "tt"), requerido por addons Stremio.
+     * @param tmdbId Identificador numérico TMDB opcional para buscar streams privados.
+     * @param isSeries Indica si el contenido es una serie (true) o película (false).
+     * @param season Número de temporada en caso de serie (por defecto 1).
+     * @param episode Número de episodio en caso de serie (por defecto 1).
+     * @param realDebridKey Token opcional de Real-Debrid para incluir fuentes cacheadas RD+.
+     * @return Arreglo de StreamOption ordenado por puntuación descendente (o streams demo si no hay resultados).
+     */
     func fetchStreams(
         imdbId: String?,
         tmdbId: Int?,
@@ -116,6 +135,14 @@ final class StreamResolverClient {
         }
     }
 
+    /**
+     * Consulta un endpoint de addon compatible con Stremio y parsea sus streams en objetos StreamOption.
+     *
+     * @param addonName Nombre identificador del addon consultado (Peerflix, Torrentio, Comet, MediaFusion).
+     * @param urlString URL completa del recurso JSON de streams del addon.
+     * @param isRdSource Indica si la consulta fue autenticada con clave de Real-Debrid.
+     * @return Arreglo de StreamOption extraídos del addon, o arreglo vacío si falla o no hay coincidencias.
+     */
     private func queryStremioAddon(addonName: String, urlString: String, isRdSource: Bool) async -> [StreamOption] {
         guard let url = URL(string: urlString) else { return [] }
         do {
@@ -159,6 +186,14 @@ final class StreamResolverClient {
     }
 
     // MARK: - Real-Debrid
+    /**
+     * Resuelve un enlace magnet/infoHash a través de la API REST de Real-Debrid en 4 pasos hasta obtener una URL directa.
+     *
+     * @param infoHash Hash BTIH del torrent a resolver.
+     * @param apiKey Token Bearer personal de la cuenta Real-Debrid del usuario.
+     * @return URL HTTPS directa lista para reproducción o descarga.
+     * @throws NSError si falta la API Key, el torrent no está cacheado o falla algún paso de la API.
+     */
     func resolveTorrentViaRealDebrid(infoHash: String, apiKey: String) async throws -> String {
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanKey.isEmpty else {
@@ -214,6 +249,12 @@ final class StreamResolverClient {
     }
 
     // MARK: - Helpers de Parseo y Scoring
+    /**
+     * Extrae el identificador hexadecimal infoHash (btih) contenido dentro de una URL magnet o de stream.
+     *
+     * @param url Cadena URL de origen.
+     * @return Hash alfanumérico extraído, o cadena vacía si no se encuentra "btih:".
+     */
     private func extractInfoHash(from url: String) -> String {
         let lower = url.lowercased()
         guard let range = lower.range(of: "btih:") else { return "" }
@@ -221,6 +262,12 @@ final class StreamResolverClient {
         return String(suffix.prefix(while: { $0.isLetter || $0.isNumber }))
     }
 
+    /**
+     * Detecta la resolución y rango dinámico (4K, 1080p, 720p, 480p, DV, HDR) a partir del texto descriptivo de un stream.
+     *
+     * @param text Texto combinado de nombre y descripción del stream.
+     * @return Etiqueta normalizada de calidad (por ejemplo, "4K DV", "1080p HDR" o "HD").
+     */
     private func detectQuality(_ text: String) -> String {
         let upper = text.uppercased()
         var q = "HD"
@@ -241,6 +288,12 @@ final class StreamResolverClient {
         return q
     }
 
+    /**
+     * Identifica el idioma o pista de subtítulos principal del stream mediante coincidencia de palabras clave y banderas.
+     *
+     * @param text Texto combinado de nombre y descripción del stream.
+     * @return Etiqueta legible de idioma ("Dual (ESP / ENG)", "Castellano", "Latino", "VOSE (Subtitulado)" o "Inglés / V.O.").
+     */
     private func detectLanguage(_ text: String) -> String {
         let lower = text.lowercased()
         let hasEs = lower.contains("castellano") || lower.contains("español") || lower.contains("spanish") || lower.contains("🇪🇸") || lower.contains("esp")
@@ -255,6 +308,12 @@ final class StreamResolverClient {
         return "Inglés / V.O."
     }
 
+    /**
+     * Extrae el tamaño del archivo (en GB o MB) desde la descripción del stream usando expresiones regulares.
+     *
+     * @param text Descripción textual del stream.
+     * @return Cadena con el tamaño detectado (por ejemplo, "14.8 GB"), o cadena vacía si no aparece.
+     */
     private func extractFileSize(_ text: String) -> String {
         let pattern = #"(\d+(?:[.,]\d+)?\s*(?:GB|MB))"#
         if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
@@ -265,6 +324,12 @@ final class StreamResolverClient {
         return ""
     }
 
+    /**
+     * Calcula una puntuación numérica para priorizar las mejores fuentes (servidor propio, Real-Debrid, español y calidad).
+     *
+     * @param stream Opción StreamOption a evaluar.
+     * @return Puntuación entera acumulada usada para ordenar la lista de fuentes.
+     */
     private func scoreStream(_ stream: StreamOption) -> Int {
         var score = 0
         if stream.addonName == "Servidor Propio" { score += 5000 }

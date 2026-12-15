@@ -78,7 +78,7 @@ struct EpisodeDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                AirPlayButton().frame(width: 28, height: 28)
+                CastDeviceButton()
             }
         }
         .sheet(isPresented: $showStreamSheet) {
@@ -98,6 +98,9 @@ struct EpisodeDetailView: View {
         }
     }
 
+    /**
+     * Abre la hoja selectora de fuentes y busca streams disponibles para la temporada y episodio actuales.
+     */
     private func loadStreamsAndShow() async {
         showStreamSheet = true
         isLoadingStreams = true
@@ -112,6 +115,11 @@ struct EpisodeDetailView: View {
         isLoadingStreams = false
     }
 
+    /**
+     * Resuelve el enlace seleccionado (usando Real-Debrid si es magnet) y lanza el reproductor para el episodio.
+     *
+     * @param option Fuente StreamOption elegida por el usuario en la hoja de selección.
+     */
     private func playOption(_ option: StreamOption) async {
         var finalUrl = option.videoUrl
         if finalUrl.hasPrefix("magnet:") && !option.infoHash.isEmpty {

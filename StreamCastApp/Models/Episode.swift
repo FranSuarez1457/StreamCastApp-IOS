@@ -10,6 +10,18 @@ struct Episode: Identifiable, Codable, Hashable {
     var imageUrl: String?
     var synopsis: String?
 
+    /**
+     * Crea una instancia de Episode con los metadatos de un episodio de serie.
+     *
+     * @param id Identificador único del episodio (por defecto un UUID).
+     * @param seriesId Identificador TMDB de la serie a la que pertenece.
+     * @param seasonNumber Número de temporada (empezando en 1).
+     * @param episodeNumber Número de episodio dentro de la temporada.
+     * @param title Título del episodio.
+     * @param duration Duración formateada opcional (por ejemplo, "54 min").
+     * @param imageUrl URL de la imagen miniatura del episodio.
+     * @param synopsis Resumen argumental del episodio.
+     */
     init(
         id: String = UUID().uuidString,
         seriesId: String = "",

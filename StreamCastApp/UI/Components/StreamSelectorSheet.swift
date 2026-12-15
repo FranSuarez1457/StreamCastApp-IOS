@@ -83,8 +83,7 @@ struct StreamSelectorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    AirPlayButton()
-                        .frame(width: 30, height: 30)
+                    CastDeviceButton()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Cerrar") { dismiss() }

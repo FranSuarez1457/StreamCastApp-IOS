@@ -206,7 +206,7 @@ struct MediaDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                AirPlayButton().frame(width: 28, height: 28)
+                CastDeviceButton()
             }
         }
         .sheet(isPresented: $showStreamSheet) {
@@ -261,6 +261,9 @@ struct MediaDetailView: View {
         }
     }
 
+    /**
+     * Carga en paralelo todos los metadatos de la ficha (detalles TMDB, episodios si es serie, proveedores ES, recomendaciones, IMDb ID y estado favorito/visto).
+     */
     private func loadAllDetails() async {
         synopsis = item.synopsis ?? ""
         genres = item.info ?? ""
@@ -300,11 +303,19 @@ struct MediaDetailView: View {
         isWatched = ((await watched) ?? []).contains { $0.id == item.id }
     }
 
+    /**
+     * Descarga desde TMDB el listado de episodios correspondiente a la temporada seleccionada.
+     *
+     * @param season Número de temporada a cargar.
+     */
     private func loadSeasonEpisodes(_ season: Int) async {
         guard let tmdbId = item.tmdbId else { return }
         episodes = (try? await TmdbClient.shared.fetchSeasonEpisodes(tmdbId: tmdbId, seasonNumber: season)) ?? []
     }
 
+    /**
+     * Reproduce directamente el archivo local si el título está descargado offline; si no, abre el selector y busca fuentes online.
+     */
     private func loadStreamsAndShow() async {
         // Si ya está descargada offline, reproducir directamente
         if let localDownload = DownloadManager.shared.isDownloaded(mediaId: item.id),
@@ -341,6 +352,11 @@ struct MediaDetailView: View {
         isLoadingStreams = false
     }
 
+    /**
+     * Resuelve la URL final de la fuente elegida (vía Real-Debrid si es magnet), recupera la última posición guardada y lanza PlayerView.
+     *
+     * @param option Opción StreamOption seleccionada por el usuario.
+     */
     private func playStreamOption(_ option: StreamOption) async {
         var finalUrl = option.videoUrl
         if finalUrl.hasPrefix("magnet:") && !option.infoHash.isEmpty {
@@ -376,6 +392,9 @@ struct MediaDetailView: View {
         )
     }
 
+    /**
+     * Alterna el estado de favorito del título actual y sincroniza el cambio en la tabla favorites de Supabase.
+     */
     private func toggleFavorite() async {
         isFavorite.toggle()
         if isFavorite {
@@ -385,6 +404,9 @@ struct MediaDetailView: View {
         }
     }
 
+    /**
+     * Alterna el estado de visto del título actual sincronizándolo en almacenamiento local y en Supabase.
+     */
     private func toggleWatched() async {
         isWatched.toggle()
         if isWatched {

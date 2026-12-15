@@ -15,8 +15,16 @@ final class HomeState: ObservableObject {
     @Published var isLoading = false
     @Published var errorMessage: String? = nil
 
+    /**
+     * Inicializador privado para garantizar el patrón singleton en HomeState.
+     */
     private init() {}
 
+    /**
+     * Carga en paralelo las secciones de la pantalla Inicio (tendencias, populares, aclamadas, continuar viendo y recomendaciones).
+     *
+     * @param force Si es true fuerza la recarga completa desde TMDB aunque ya existan datos cargados.
+     */
     func loadIfNeeded(force: Bool = false) async {
         if hasLoaded && !force {
             await refreshContinueWatching()
@@ -55,6 +63,9 @@ final class HomeState: ObservableObject {
         isLoading = false
     }
 
+    /**
+     * Actualiza únicamente la fila "Continuar viendo" fusionando progreso local y remoto.
+     */
     func refreshContinueWatching() async {
         self.continueWatching = await MediaRepository.shared.getContinueWatchingMerged()
     }
@@ -233,6 +244,9 @@ final class SearchState: ObservableObject {
     let categories = ["Todos", "Sagas", "Géneros", "Crimen & Misterio", "Festividades"]
     let collections = ExploreCollection.allCollections
 
+    /**
+     * Inicializador privado para garantizar el patrón singleton en SearchState.
+     */
     private init() {}
 
     var filteredResults: [MediaItem] {
@@ -243,6 +257,11 @@ final class SearchState: ObservableObject {
         }
     }
 
+    /**
+     * Ejecuta una búsqueda paginada en TMDB por texto libre o por la colección editorial activa.
+     *
+     * @param reset Si es true reinicia la paginación a la página 1 y limpia los resultados previos.
+     */
     func performSearch(reset: Bool = true) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && activeCollection == nil {
@@ -306,10 +325,20 @@ final class CatalogStateHolder: ObservableObject {
     static let movies = CatalogStateHolder(type: "movie")
     static let series = CatalogStateHolder(type: "tv")
 
+    /**
+     * Crea un contenedor de estado de catálogo para un tipo concreto de contenido.
+     *
+     * @param type Tipo de catálogo TMDB ("movie" para películas o "tv" para series).
+     */
     private init(type: String) {
         self.type = type
     }
 
+    /**
+     * Carga una página del catálogo general aplicando los filtros activos de orden, género, plataforma y festividad.
+     *
+     * @param reset Si es true reinicia el listado desde la página 1.
+     */
     func load(reset: Bool = false) async {
         if reset {
             currentPage = 1
@@ -353,8 +382,14 @@ final class ProfileState: ObservableObject {
     @Published var userLists: [UserListRecord] = []
     @Published var isLoading = false
 
+    /**
+     * Inicializador privado para garantizar el patrón singleton en ProfileState.
+     */
     private init() {}
 
+    /**
+     * Carga en paralelo desde Supabase los favoritos, títulos vistos, listas personalizadas y la clave Real-Debrid del usuario.
+     */
     func loadAll() async {
         isLoading = true
         async let favs = try? SupabaseClient.shared.getFavorites()

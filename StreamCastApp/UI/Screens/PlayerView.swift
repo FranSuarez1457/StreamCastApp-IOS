@@ -7,29 +7,98 @@ struct PlayerView: View {
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var controller = VLCPlayerViewModel()
+    @ObservedObject private var castManager = CastManager.shared
+
     @State private var showTracksSheet = false
+    @State private var showCastSheet = false
     @State private var showControls = true
     @State private var isDraggingSlider = false
     @State private var sliderPosition: Double = 0
+    @State private var autoHideTask: Task<Void, Never>? = nil
+
+    // Feedback visual para doble toque izquierda / derecha
+    @State private var seekOverlayDirection: SeekDirection? = nil
+    @State private var seekOverlayTask: Task<Void, Never>? = nil
+
+    private enum SeekDirection {
+        case backward
+        case forward
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
+            // Superficie de vídeo VLCKit
             VLCVideoSurfaceView(player: controller.mediaPlayer)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showControls.toggle()
+
+            // Pantalla informativa cuando se está enviando a Google Cast / Chromecast
+            if let castDevice = castManager.activeCastDevice {
+                VStack(spacing: 14) {
+                    Image(systemName: "tv.badge.wifi.fill")
+                        .font(.system(size: 56))
+                        .foregroundStyle(Color.castOrange)
+                    Text("Enviando a \(castDevice.name)")
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Text(payload.title)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+                .allowsHitTesting(false)
+            }
+
+            // Capa de gestos táctiles: toque simple (mostrar/ocultar) y doble toque izq/der (±10 s)
+            HStack(spacing: 0) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        triggerDoubleTapSeek(.backward)
+                    }
+                    .onTapGesture(count: 1) {
+                        toggleControlsVisibility()
+                    }
+
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        triggerDoubleTapSeek(.forward)
+                    }
+                    .onTapGesture(count: 1) {
+                        toggleControlsVisibility()
+                    }
+            }
+            .ignoresSafeArea()
+
+            // Feedback breve del doble toque (-10 s / +10 s)
+            if let direction = seekOverlayDirection {
+                HStack {
+                    if direction == .backward {
+                        seekFeedbackPill(icon: "backward.fill", text: "-10 s")
+                            .padding(.leading, 48)
+                        Spacer()
+                    } else {
+                        Spacer()
+                        seekFeedbackPill(icon: "forward.fill", text: "+10 s")
+                            .padding(.trailing, 48)
                     }
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                .allowsHitTesting(false)
+            }
 
-            if controller.isBuffering {
+            // Indicador de carga: solo visible antes del primer fotograma o en pausa real de red
+            if controller.isBuffering && controller.errorMessage == nil {
                 ProgressView()
                     .scaleEffect(1.4)
                     .tint(.primaryAccentBright)
+                    .allowsHitTesting(false)
             }
 
+            // Error de reproducción
             if let errorMsg = controller.errorMessage {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -53,10 +122,11 @@ struct PlayerView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             }
 
+            // Interfaz de controles minimalista con auto-ocultado
             if showControls && controller.errorMessage == nil {
                 VStack {
                     // Barra superior
-                    HStack {
+                    HStack(spacing: 12) {
                         Button {
                             Task {
                                 await controller.saveProgress(payload: payload)
@@ -68,14 +138,22 @@ struct PlayerView: View {
                                 .foregroundStyle(.white, Color.black.opacity(0.6))
                         }
 
-                        Text(payload.title)
-                            .font(.subheadline.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(payload.title)
+                                .font(.subheadline.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if let castName = castManager.activeDisplayName {
+                                Text("Enviando a \(castName)")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(Color.castOrange)
+                            }
+                        }
 
                         Spacer()
 
                         Button {
+                            cancelAutoHide()
                             controller.loadTrackOptions()
                             showTracksSheet = true
                         } label: {
@@ -87,38 +165,43 @@ struct PlayerView: View {
                                 .clipShape(Circle())
                         }
 
-                        AirPlayButton()
-                            .frame(width: 32, height: 32)
+                        Button {
+                            cancelAutoHide()
+                            castManager.startDiscovery()
+                            showCastSheet = true
+                        } label: {
+                            Image(systemName: castManager.isAnyCastActive ? "tv.badge.wifi.fill" : "tv.badge.wifi")
+                                .font(.title3)
+                                .foregroundStyle(castManager.isAnyCastActive ? Color.castOrange : .white)
+                                .padding(8)
+                                .background(Color.black.opacity(0.55))
+                                .clipShape(Circle())
+                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
 
                     Spacer()
 
-                    // Controles centrales
-                    HStack(spacing: 42) {
-                        Button { controller.seekBy(seconds: -10) } label: {
-                            Image(systemName: "gobackward.10")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.white)
+                    // Único botón central: Play / Pause (adelantar/retroceder con doble toque)
+                    Button {
+                        controller.togglePlayPause()
+                        if controller.isPlaying {
+                            scheduleAutoHide()
+                        } else {
+                            cancelAutoHide()
                         }
-
-                        Button { controller.togglePlayPause() } label: {
-                            Image(systemName: controller.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                .font(.system(size: 56))
-                                .foregroundStyle(.white)
-                        }
-
-                        Button { controller.seekBy(seconds: 10) } label: {
-                            Image(systemName: "goforward.10")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.white)
-                        }
+                    } label: {
+                        Image(systemName: controller.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 64))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
                     }
+                    .buttonStyle(.plain)
 
                     Spacer()
 
-                    // Barra inferior de progreso
+                    // Barra inferior de progreso con duración real sincronizada
                     VStack(spacing: 6) {
                         Slider(
                             value: Binding(
@@ -128,8 +211,11 @@ struct PlayerView: View {
                             in: 0...max(controller.totalSeconds, 1),
                             onEditingChanged: { editing in
                                 isDraggingSlider = editing
-                                if !editing {
+                                if editing {
+                                    cancelAutoHide()
+                                } else {
                                     controller.seekTo(seconds: sliderPosition)
+                                    scheduleAutoHide()
                                 }
                             }
                         )
@@ -140,11 +226,11 @@ struct PlayerView: View {
                             Spacer()
                             Text(formatTime(controller.totalSeconds))
                         }
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Color.textSecondary)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.85))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 18)
                 }
                 .background(
                     LinearGradient(
@@ -152,11 +238,15 @@ struct PlayerView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
                 )
+                .transition(.opacity)
             }
         }
-        .sheet(isPresented: $showTracksSheet) {
+        .statusBarHidden(!showControls)
+        .persistentSystemOverlays(.hidden)
+        .sheet(isPresented: $showTracksSheet, onDismiss: { scheduleAutoHide() }) {
             AudioSubtitlesSheet(
                 audioTracks: controller.audioTracks,
                 subtitleTracks: controller.subtitleTracks,
@@ -164,15 +254,129 @@ struct PlayerView: View {
                 onSelectSubtitle: { controller.selectSubtitle($0) }
             )
         }
+        .sheet(isPresented: $showCastSheet, onDismiss: { scheduleAutoHide() }) {
+            CastDevicesSheet()
+        }
+        .onChange(of: controller.isPlaying) { playing in
+            if playing {
+                scheduleAutoHide()
+            } else {
+                cancelAutoHide()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showControls = true
+                }
+            }
+        }
+        .onChange(of: castManager.activeCastDevice) { newDevice in
+            controller.switchRenderer(to: newDevice?.rendererItem)
+        }
         .onAppear {
-            controller.start(payload: payload)
+            UIApplication.shared.isIdleTimerDisabled = true
+            castManager.startDiscovery()
+            controller.start(payload: payload, renderer: castManager.activeCastDevice?.rendererItem)
+            scheduleAutoHide()
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            cancelAutoHide()
+            seekOverlayTask?.cancel()
             Task { await controller.saveProgress(payload: payload) }
             controller.cleanup()
         }
     }
 
+    /**
+     * Construye la cápsula visual temporal que confirma el salto de ±10 s al hacer doble toque.
+     *
+     * @param icon Nombre del símbolo SF Symbol ("backward.fill" o "forward.fill").
+     * @param text Texto descriptivo del salto ("-10 s" o "+10 s").
+     * @return Vista estilizada en formato cápsula translúcida.
+     */
+    private func seekFeedbackPill(icon: String, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(text)
+        }
+        .font(.headline.bold())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(Color.black.opacity(0.72))
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(Color.primaryAccentBright.opacity(0.6), lineWidth: 1))
+    }
+
+    /**
+     * Alterna la visibilidad de la superposición de controles y reprograma el auto-ocultado si está reproduciendo.
+     */
+    private func toggleControlsVisibility() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            showControls.toggle()
+        }
+        if showControls && controller.isPlaying {
+            scheduleAutoHide()
+        } else {
+            cancelAutoHide()
+        }
+    }
+
+    /**
+     * Ejecuta un salto de 10 segundos hacia atrás o hacia delante tras un doble toque y muestra feedback visual breve.
+     *
+     * @param direction Dirección del salto (.backward o .forward).
+     */
+    private func triggerDoubleTapSeek(_ direction: SeekDirection) {
+        let delta: Double = direction == .forward ? 10 : -10
+        controller.seekBy(seconds: delta)
+
+        withAnimation(.easeOut(duration: 0.15)) {
+            seekOverlayDirection = direction
+        }
+        seekOverlayTask?.cancel()
+        seekOverlayTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                seekOverlayDirection = nil
+            }
+        }
+
+        if showControls && controller.isPlaying {
+            scheduleAutoHide()
+        }
+    }
+
+    /**
+     * Programa una tarea asíncrona que oculta automáticamente los controles tras 3,5 segundos de inactividad durante la reproducción.
+     */
+    private func scheduleAutoHide() {
+        cancelAutoHide()
+        guard controller.isPlaying, !isDraggingSlider, !showTracksSheet, !showCastSheet else { return }
+        autoHideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            if controller.isPlaying && !isDraggingSlider && !showTracksSheet && !showCastSheet {
+                withAnimation(.easeInOut(duration: 0.28)) {
+                    showControls = false
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancela cualquier temporizador pendiente de auto-ocultado de la interfaz del reproductor.
+     */
+    private func cancelAutoHide() {
+        autoHideTask?.cancel()
+        autoHideTask = nil
+    }
+
+    /**
+     * Formatea una duración en segundos al formato reloj "MM:SS" o "H:MM:SS".
+     *
+     * @param seconds Cantidad de segundos a formatear.
+     * @return Cadena legible de tiempo (por ejemplo, "1:24:09" o "04:15").
+     */
     private func formatTime(_ seconds: Double) -> String {
         guard seconds.isFinite && seconds >= 0 else { return "00:00" }
         let total = Int(seconds)
@@ -186,6 +390,12 @@ struct PlayerView: View {
 private struct VLCVideoSurfaceView: UIViewRepresentable {
     let player: VLCMediaPlayer
 
+    /**
+     * Crea la vista UIView negra nativa de UIKit y la asigna como superficie drawable de VLCMediaPlayer.
+     *
+     * @param context Contexto de representación UIViewRepresentable de SwiftUI.
+     * @return UIView donde VLC renderiza los fotogramas del vídeo.
+     */
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
@@ -193,6 +403,12 @@ private struct VLCVideoSurfaceView: UIViewRepresentable {
         return view
     }
 
+    /**
+     * Garantiza que VLCMediaPlayer mantenga vinculada la vista UIView activa ante actualizaciones de SwiftUI.
+     *
+     * @param uiView Superficie UIView existente.
+     * @param context Contexto de representación UIViewRepresentable.
+     */
     func updateUIView(_ uiView: UIView, context: Context) {
         if (player.drawable as? UIView) !== uiView {
             player.drawable = uiView
@@ -201,7 +417,7 @@ private struct VLCVideoSurfaceView: UIViewRepresentable {
 }
 
 @MainActor
-private final class VLCPlayerViewModel: NSObject, ObservableObject {
+final class VLCPlayerViewModel: NSObject, ObservableObject {
     let mediaPlayer = VLCMediaPlayer()
 
     @Published var isPlaying = false
@@ -215,19 +431,61 @@ private final class VLCPlayerViewModel: NSObject, ObservableObject {
     private var candidateUrls: [String] = []
     private var currentUrlIndex = 0
     private var pendingSeekMs: Int64 = 0
+    private var currentRenderer: VLCRendererItem? = nil
 
+    private var syncTimer: Timer? = nil
+    private var hasStartedPlayback = false
+    private var lastObservedTimeMs: Int32 = -1
+    private var stallTicks = 0
+
+    /**
+     * Inicializa el ViewModel del reproductor VLC asignando el delegado de eventos de VLCMediaPlayer.
+     */
     override init() {
         super.init()
         mediaPlayer.delegate = self
     }
 
-    func start(payload: PlayerLaunchPayload) {
+    /**
+     * Configura la cola de URLs candidatas, posición inicial y renderer Google Cast opcional, iniciando la reproducción.
+     *
+     * @param payload Metadatos y URLs de lanzamiento del contenido.
+     * @param renderer Dispositivo VLCRendererItem opcional si ya hay un Chromecast conectado.
+     */
+    func start(payload: PlayerLaunchPayload, renderer: VLCRendererItem? = nil) {
         candidateUrls = [payload.videoUrl] + payload.alternativeUrls
         currentUrlIndex = 0
         pendingSeekMs = payload.startPositionMs
+        currentRenderer = renderer
+        hasStartedPlayback = false
+        lastObservedTimeMs = -1
+        stallTicks = 0
+
+        startSyncTimer()
         loadCurrentUrl()
     }
 
+    /**
+     * Transfiere la reproducción en curso hacia un dispositivo Google Cast o la devuelve a la pantalla local conservando el minuto actual.
+     *
+     * @param renderer Nuevo VLCRendererItem destino, o nil para reproducir localmente en el iPhone/iPad.
+     */
+    func switchRenderer(to renderer: VLCRendererItem?) {
+        let resumeMs = Int64(max(0, currentSeconds) * 1000)
+        currentRenderer = renderer
+        pendingSeekMs = resumeMs
+        hasStartedPlayback = false
+        lastObservedTimeMs = -1
+        stallTicks = 0
+
+        mediaPlayer.stop()
+        mediaPlayer.setRendererItem(renderer)
+        loadCurrentUrl()
+    }
+
+    /**
+     * Carga y reproduce la URL correspondiente al índice actual de candidateUrls con opciones de caché de red y Chromecast.
+     */
     private func loadCurrentUrl() {
         guard currentUrlIndex < candidateUrls.count,
               let url = URL(string: candidateUrls[currentUrlIndex]) else {
@@ -239,32 +497,144 @@ private final class VLCPlayerViewModel: NSObject, ObservableObject {
         isBuffering = true
         errorMessage = nil
 
+        mediaPlayer.setRendererItem(currentRenderer)
         let media = VLCMedia(url: url)
         media.addOption("--network-caching=1500")
+        if currentRenderer != nil {
+            media.addOption("--sout-chromecast-conversion-quality=2")
+        }
         mediaPlayer.media = media
         mediaPlayer.play()
     }
 
-    func togglePlayPause() {
-        if mediaPlayer.isPlaying {
-            mediaPlayer.pause()
-        } else {
-            mediaPlayer.play()
+    /**
+     * Inicia un temporizador cada 0,5 segundos para sincronizar tiempo, duración real y estado de buffering con VLCKit.
+     */
+    private func startSyncTimer() {
+        syncTimer?.invalidate()
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollPlaybackState()
+            }
         }
     }
 
+    /**
+     * Consulta el estado real de VLCMediaPlayer para actualizar progreso, duración (con respaldo HLS) y ocultar el indicador de carga.
+     */
+    private func pollPlaybackState() {
+        let playingNow = mediaPlayer.isPlaying
+        if isPlaying != playingNow {
+            isPlaying = playingNow
+        }
+
+        let curMs = mediaPlayer.time.intValue
+        let lengthMs = mediaPlayer.media?.length.intValue ?? 0
+        let remainingMs = abs(mediaPlayer.remainingTime?.intValue ?? 0)
+
+        if curMs >= 0 {
+            currentSeconds = Double(curMs) / 1000.0
+        }
+
+        let bestDurationMs: Int32
+        if lengthMs > 0 {
+            bestDurationMs = lengthMs
+        } else if curMs > 0 && remainingMs > 0 {
+            bestDurationMs = curMs + remainingMs
+        } else {
+            bestDurationMs = 0
+        }
+
+        if bestDurationMs > 0 {
+            totalSeconds = Double(bestDurationMs) / 1000.0
+            applyPendingSeekIfNeeded(totalDurationMs: bestDurationMs)
+        }
+
+        // Gestión inteligente de buffering: nunca se queda atascado si el vídeo avanza
+        if playingNow {
+            if curMs > 0 && curMs != lastObservedTimeMs {
+                hasStartedPlayback = true
+                lastObservedTimeMs = curMs
+                stallTicks = 0
+                if isBuffering {
+                    isBuffering = false
+                }
+            } else if hasStartedPlayback {
+                stallTicks += 1
+                if stallTicks >= 4 && !isBuffering {
+                    isBuffering = true
+                }
+            } else if currentRenderer != nil {
+                // En Chromecast el tiempo puede tardar unos segundos en reportarse tras arrancar
+                stallTicks += 1
+                if stallTicks >= 6 && isBuffering {
+                    isBuffering = false
+                }
+            }
+        } else if mediaPlayer.state == .paused || mediaPlayer.state == .stopped || mediaPlayer.state == .ended {
+            if isBuffering {
+                isBuffering = false
+            }
+        }
+    }
+
+    /**
+     * Aplica un salto inicial pendiente (reanudación o cambio de Chromecast) en cuanto se conoce la duración total del vídeo.
+     *
+     * @param totalDurationMs Duración total del vídeo en milisegundos.
+     */
+    private func applyPendingSeekIfNeeded(totalDurationMs: Int32) {
+        guard pendingSeekMs > 5000, totalDurationMs > 0, mediaPlayer.isPlaying else { return }
+        let ratio = Float(pendingSeekMs) / Float(totalDurationMs)
+        mediaPlayer.position = min(0.99, max(0.0, ratio))
+        pendingSeekMs = 0
+    }
+
+    /**
+     * Alterna entre pausa y reproducción activa en VLCMediaPlayer actualizando inmediatamente el estado visual.
+     */
+    func togglePlayPause() {
+        if mediaPlayer.isPlaying {
+            mediaPlayer.pause()
+            isPlaying = false
+            isBuffering = false
+        } else {
+            mediaPlayer.play()
+            isPlaying = true
+        }
+    }
+
+    /**
+     * Desplaza la reproducción de forma relativa sumando o restando segundos respecto a la posición actual.
+     *
+     * @param seconds Desplazamiento relativo en segundos (negativo para retroceder, positivo para adelantar).
+     */
     func seekBy(seconds: Double) {
-        let target = max(0, min(totalSeconds, currentSeconds + seconds))
+        let maxDur = totalSeconds > 0 ? totalSeconds : max(currentSeconds + seconds, 0)
+        let target = max(0, min(maxDur, currentSeconds + seconds))
         seekTo(seconds: target)
     }
 
+    /**
+     * Posiciona el reproductor VLC en un segundo exacto dentro de la línea de tiempo del vídeo.
+     *
+     * @param seconds Segundo objetivo al que se desea saltar.
+     */
     func seekTo(seconds: Double) {
-        guard totalSeconds > 0 else { return }
-        let position = Float(seconds / totalSeconds)
-        mediaPlayer.position = min(1.0, max(0.0, position))
-        currentSeconds = seconds
+        let clampedMs = Int32(max(0, seconds) * 1000.0)
+        if totalSeconds > 0 {
+            let position = Float(seconds / totalSeconds)
+            mediaPlayer.position = min(0.995, max(0.0, position))
+        } else {
+            mediaPlayer.time = VLCTime(int: clampedMs)
+        }
+        currentSeconds = max(0, seconds)
+        lastObservedTimeMs = clampedMs
     }
 
+    /**
+     * Lee las pistas de audio y subtítulos disponibles actualmente en VLCMediaPlayer para mostrarlas en la hoja de selección.
+     */
     func loadTrackOptions() {
         let currentAudio = mediaPlayer.currentAudioTrackIndex
         let audioIndexes = mediaPlayer.audioTrackIndexes as? [NSNumber] ?? []
@@ -285,14 +655,29 @@ private final class VLCPlayerViewModel: NSObject, ObservableObject {
         }
     }
 
+    /**
+     * Activa la pista de audio elegida por el usuario en el reproductor VLC.
+     *
+     * @param track Opción PlayerTrackOption correspondiente a la pista de audio deseada.
+     */
     func selectAudio(_ track: PlayerTrackOption) {
         mediaPlayer.currentAudioTrackIndex = track.trackIndex
     }
 
+    /**
+     * Selecciona una pista de subtítulos en VLC o los desactiva por completo si se recibe nil.
+     *
+     * @param track Opción PlayerTrackOption de subtítulos a activar, o nil para desactivarlos (índice -1).
+     */
     func selectSubtitle(_ track: PlayerTrackOption?) {
         mediaPlayer.currentVideoSubTitleIndex = track?.trackIndex ?? -1
     }
 
+    /**
+     * Persiste el progreso actual en local y Supabase, y marca automáticamente el título como visto si alcanza o supera el 90%.
+     *
+     * @param payload Metadatos del contenido en reproducción necesarios para guardar el historial.
+     */
     func saveProgress(payload: PlayerLaunchPayload) async {
         guard totalSeconds > 0 else { return }
         let posMs = Int64(currentSeconds * 1000)
@@ -322,30 +707,47 @@ private final class VLCPlayerViewModel: NSObject, ObservableObject {
         }
     }
 
+    /**
+     * Detiene el temporizador de sincronización y VLCMediaPlayer, libera el renderer Cast y desvincula el delegado al cerrar.
+     */
     func cleanup() {
+        syncTimer?.invalidate()
+        syncTimer = nil
         mediaPlayer.stop()
+        mediaPlayer.setRendererItem(nil)
         mediaPlayer.delegate = nil
     }
 }
 
 extension VLCPlayerViewModel: VLCMediaPlayerDelegate {
-    nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
+    /**
+     * Delegado Objective-C de VLCKit invocado cuando cambia el estado del reproductor (playing, paused, opening, error, ended).
+     *
+     * @param aNotification Notificación VLCMediaPlayerStateChanged emitida por libvlc.
+     */
+    @objc nonisolated func mediaPlayerStateChanged(_ aNotification: Notification) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             switch self.mediaPlayer.state {
             case .playing:
                 self.isPlaying = true
+                self.hasStartedPlayback = true
                 self.isBuffering = false
-                if self.pendingSeekMs > 5000, let lengthMs = self.mediaPlayer.media?.length.intValue, lengthMs > 0 {
-                    let ratio = Float(self.pendingSeekMs) / Float(lengthMs)
-                    self.mediaPlayer.position = min(0.99, max(0.0, ratio))
-                    self.pendingSeekMs = 0
+                self.stallTicks = 0
+                if let lengthMs = self.mediaPlayer.media?.length.intValue, lengthMs > 0 {
+                    self.totalSeconds = Double(lengthMs) / 1000.0
+                    self.applyPendingSeekIfNeeded(totalDurationMs: lengthMs)
                 }
             case .paused:
                 self.isPlaying = false
                 self.isBuffering = false
-            case .buffering, .opening:
+            case .opening:
                 self.isBuffering = true
+            case .buffering:
+                // Solo mostrar spinner si aún no ha arrancado el vídeo
+                if !self.hasStartedPlayback {
+                    self.isBuffering = true
+                }
             case .error:
                 self.currentUrlIndex += 1
                 if self.currentUrlIndex < self.candidateUrls.count {
@@ -364,13 +766,33 @@ extension VLCPlayerViewModel: VLCMediaPlayerDelegate {
         }
     }
 
-    nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
+    /**
+     * Delegado Objective-C de VLCKit invocado al avanzar el reloj de reproducción para actualizar tiempo actual y duración total.
+     *
+     * @param aNotification Notificación VLCMediaPlayerTimeChanged emitida por libvlc.
+     */
+    @objc nonisolated func mediaPlayerTimeChanged(_ aNotification: Notification) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let curMs = Double(self.mediaPlayer.time.intValue)
-            let durMs = Double(self.mediaPlayer.media?.length.intValue ?? 0)
-            if curMs >= 0 { self.currentSeconds = curMs / 1000.0 }
-            if durMs > 0 { self.totalSeconds = durMs / 1000.0 }
+            let curMs = self.mediaPlayer.time.intValue
+            let lengthMs = self.mediaPlayer.media?.length.intValue ?? 0
+            let remainingMs = abs(self.mediaPlayer.remainingTime?.intValue ?? 0)
+
+            if curMs >= 0 {
+                self.currentSeconds = Double(curMs) / 1000.0
+                if curMs > 0 {
+                    self.hasStartedPlayback = true
+                    self.isPlaying = self.mediaPlayer.isPlaying
+                    self.isBuffering = false
+                    self.lastObservedTimeMs = curMs
+                    self.stallTicks = 0
+                }
+            }
+            if lengthMs > 0 {
+                self.totalSeconds = Double(lengthMs) / 1000.0
+            } else if curMs > 0 && remainingMs > 0 {
+                self.totalSeconds = Double(curMs + remainingMs) / 1000.0
+            }
         }
     }
 }

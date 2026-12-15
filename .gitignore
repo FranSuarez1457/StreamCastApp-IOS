@@ -20,3 +20,10 @@ build/
 
 # macOS
 .DS_Store
+._*
+
+# Build artifacts & docs locales
+IPA_iOS/
+*.ipa
+*.docx
+PENDIENTES_CORRECCION_ANDROID.txt

@@ -53,14 +53,27 @@ final class AppRouter: ObservableObject {
     @Published var path = NavigationPath()
     @Published var activePlayerPayload: PlayerLaunchPayload? = nil
 
+    /**
+     * Añade una nueva ruta al historial de navegación para mostrar la pantalla destino.
+     *
+     * @param route Ruta de navegación definida en AppRoute (detalle, episodio, catálogo, vistos o descargas).
+     */
     func navigate(to route: AppRoute) {
         path.append(route)
     }
 
+    /**
+     * Reinicia la pila de navegación volviendo a la vista raíz de la pestaña actual.
+     */
     func popToRoot() {
         path = NavigationPath()
     }
 
+    /**
+     * Lanza el reproductor de vídeo a pantalla completa con la configuración del medio indicado.
+     *
+     * @param payload Estructura PlayerLaunchPayload con la URL principal, alternativas, posición inicial y metadatos.
+     */
     func launchPlayer(_ payload: PlayerLaunchPayload) {
         activePlayerPayload = payload
     }

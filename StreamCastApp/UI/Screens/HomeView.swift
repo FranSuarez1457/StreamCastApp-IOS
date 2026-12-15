@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject var router: AppRouter
     @EnvironmentObject var network: NetworkMonitor
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var state = HomeState.shared
 
     var body: some View {
@@ -88,16 +89,48 @@ struct HomeView: View {
                 }
             }
         }
-        .navigationTitle("Inicio")
+        .overlay(alignment: .topTrailing) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                CastDeviceButton()
+                    .padding(6)
+                    .background(Color.black.opacity(0.6))
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .padding(.top, 14)
+                    .padding(.trailing, 18)
+            }
+        }
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                HStack(spacing: 8) {
+                    Image("app_logo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 28, height: 28)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Text("StreamCast")
+                        .font(.headline.bold())
+                        .foregroundStyle(Color.textPrimary)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
-                AirPlayButton()
-                    .frame(width: 28, height: 28)
+                CastDeviceButton()
             }
         }
         .task {
             await state.loadIfNeeded()
+        }
+        .onAppear {
+            if state.hasLoaded {
+                Task { await state.refreshContinueWatching() }
+            }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && state.hasLoaded {
+                Task { await state.refreshContinueWatching() }
+            }
         }
         .onReceive(network.networkRestored) { _ in
             if !state.hasLoaded {

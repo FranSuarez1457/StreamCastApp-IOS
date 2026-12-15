@@ -23,11 +23,17 @@ final class DownloadManager: NSObject, ObservableObject {
         return dir
     }
 
+    /**
+     * Inicializa el gestor singleton de descargas y sincroniza el listado con los archivos presentes en disco.
+     */
     private override init() {
         super.init()
         refreshDownloads()
     }
 
+    /**
+     * Recarga el listado de descargas desde almacenamiento local y elimina registros completados cuyo archivo ya no exista.
+     */
     func refreshDownloads() {
         var loaded = store.loadDownloads()
         // Limpiar descargas completadas cuyo archivo ya no existe
@@ -42,21 +48,49 @@ final class DownloadManager: NSObject, ObservableObject {
         self.downloads = loaded.sorted { $0.createdAt > $1.createdAt }
     }
 
+    /**
+     * Consulta los bytes libres disponibles en el sistema de archivos del dispositivo iOS/iPadOS.
+     *
+     * @return Espacio libre disponible expresado en bytes (0 si no se pudo determinar).
+     */
     func availableStorageBytes() -> Int64 {
         let attrs = try? fileManager.attributesOfFileSystem(forPath: NSHomeDirectory())
         return (attrs?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
     }
 
+    /**
+     * Obtiene la URL local de un archivo descargado si su estado es completado y existe físicamente en disco.
+     *
+     * @param item Elemento DownloadItem del cual se desea obtener la ruta local.
+     * @return URL del archivo local si existe y está completado; nil en caso contrario.
+     */
     func localFileURL(for item: DownloadItem) -> URL? {
         guard item.status == .completed, let fileName = item.localFileName else { return nil }
         let url = downloadsDirectory.appendingPathComponent(fileName)
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
 
+    /**
+     * Comprueba si un título ya se encuentra descargado y listo para reproducirse sin conexión.
+     *
+     * @param mediaId Identificador del contenido multimedia.
+     * @return Instancia DownloadItem completada y verificada en disco, o nil si no está descargada.
+     */
     func isDownloaded(mediaId: String) -> DownloadItem? {
         downloads.first { $0.mediaId == mediaId && $0.status == .completed && localFileURL(for: $0) != nil }
     }
 
+    /**
+     * Valida límites de cuota y espacio libre e inicia una descarga HTTP en segundo plano de sesión.
+     *
+     * @param mediaId Identificador del título multimedia.
+     * @param title Título visible de la descarga.
+     * @param subtext Texto secundario (calidad e idioma).
+     * @param posterUrl URL del póster para mostrar en la vista de descargas.
+     * @param videoUrl URL HTTP/HTTPS directa del archivo de vídeo a descargar.
+     * @param type Tipo de medio ("MOVIE" o "SERIE").
+     * @return Result indicando éxito al encolar la descarga o un Error descriptivo si falló la validación.
+     */
     func startDownload(
         mediaId: String,
         title: String,
@@ -101,6 +135,11 @@ final class DownloadManager: NSObject, ObservableObject {
         return .success(())
     }
 
+    /**
+     * Cancela una descarga activa si procede, borra el archivo local del disco y elimina su registro persistido.
+     *
+     * @param item Elemento DownloadItem a eliminar.
+     */
     func deleteDownload(_ item: DownloadItem) {
         if let task = activeTasks.removeValue(forKey: item.downloadId) {
             task.cancel()
@@ -113,12 +152,27 @@ final class DownloadManager: NSObject, ObservableObject {
         store.saveDownloads(downloads)
     }
 
+    /**
+     * Formatea una cantidad de bytes en una cadena legible para el usuario (MB, GB, etc.).
+     *
+     * @param bytes Número de bytes a formatear.
+     * @return Cadena formateada según estilo de archivo del sistema (por ejemplo, "4,52 GB").
+     */
     static func formatBytes(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 }
 
 extension DownloadManager: URLSessionDownloadDelegate {
+    /**
+     * Delegado de URLSession invocado periódicamente al recibir datos para actualizar el progreso de descarga.
+     *
+     * @param session Instancia de URLSession que gestiona la transferencia.
+     * @param downloadTask Tarea de descarga en curso.
+     * @param bytesWritten Bytes escritos en el último paquete recibido.
+     * @param totalBytesWritten Total acumulado de bytes descargados hasta el momento.
+     * @param totalBytesExpectedToWrite Tamaño total esperado del archivo en bytes.
+     */
     nonisolated func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
@@ -136,6 +190,13 @@ extension DownloadManager: URLSessionDownloadDelegate {
         }
     }
 
+    /**
+     * Delegado de URLSession invocado al completarse la descarga para mover el archivo temporal al directorio definitivo.
+     *
+     * @param session Instancia de URLSession que completó la descarga.
+     * @param downloadTask Tarea de descarga finalizada.
+     * @param location Ruta temporal donde el sistema guardó el archivo descargado.
+     */
     nonisolated func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
@@ -162,6 +223,13 @@ extension DownloadManager: URLSessionDownloadDelegate {
         }
     }
 
+    /**
+     * Delegado de URLSession invocado al terminar la tarea con error para marcar la descarga como fallida.
+     *
+     * @param session Instancia de URLSession asociada.
+     * @param task Tarea finalizada.
+     * @param error Error ocurrido durante la descarga, o nil si finalizó sin errores.
+     */
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error, let idStr = task.taskDescription, let downloadId = Int64(idStr) else { return }
         if (error as NSError).code == NSURLErrorCancelled { return }

@@ -29,7 +29,9 @@ struct MediaPosterItem: View {
                         }
                     }
                     .frame(width: width, height: width * 1.5)
+                    .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
 
                     if let rating = item.rating, !rating.isEmpty {
                         Text("★ \(rating)")
@@ -49,6 +51,7 @@ struct MediaPosterItem: View {
                     .lineLimit(1)
                     .frame(width: width, alignment: .leading)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

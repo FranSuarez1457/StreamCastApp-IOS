@@ -7,48 +7,96 @@ struct CatalogView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
 
+    private var activeFilterCount: Int {
+        var count = 0
+        if state.selectedSort != state.sortOptions[0] { count += 1 }
+        if state.selectedGenre != state.genreOptions[0] { count += 1 }
+        if state.selectedPlatform != state.platformOptions[0] { count += 1 }
+        if state.selectedHoliday != state.holidayOptions[0] { count += 1 }
+        return count
+    }
+
     var body: some View {
-        Group {
-            if let error = state.errorMessage, state.mediaList.isEmpty {
-                OfflineStateView(message: error) {
-                    Task { await state.load(reset: true) }
-                }
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(state.mediaList) { item in
-                            MediaPosterItem(item: item, width: 110) {
-                                router.navigate(to: .mediaDetail(item))
-                            }
-                            .onAppear {
-                                if item.id == state.mediaList.last?.id {
-                                    Task { await state.load(reset: false) }
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if let error = state.errorMessage, state.mediaList.isEmpty {
+                    OfflineStateView(message: error) {
+                        Task { await state.load(reset: true) }
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 16) {
+                            ForEach(state.mediaList) { item in
+                                MediaPosterItem(item: item, width: 110) {
+                                    router.navigate(to: .mediaDetail(item))
+                                }
+                                .onAppear {
+                                    if item.id == state.mediaList.last?.id {
+                                        Task { await state.load(reset: false) }
+                                    }
                                 }
                             }
                         }
-                    }
-                    .padding(16)
+                        .padding(16)
+                        .padding(.bottom, 80)
 
-                    if state.isLoading {
-                        ProgressView()
-                            .tint(.primaryAccentBright)
-                            .padding()
+                        if state.isLoading {
+                            ProgressView()
+                                .tint(.primaryAccentBright)
+                                .padding()
+                        }
+                    }
+                    .background(Color.darkBackground)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Botón flotante redondo de filtros superpuesto al contenido
+            Button {
+                showFilters = true
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.primaryAccent, Color.primaryAccentBright],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 58, height: 58)
+                        .overlay(
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(.white)
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white.opacity(0.22), lineWidth: 1.2)
+                        )
+                        .shadow(color: Color.primaryAccent.opacity(0.5), radius: 12, x: 0, y: 6)
+
+                    if activeFilterCount > 0 {
+                        Text("\(activeFilterCount)")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.white)
+                            .frame(width: 21, height: 21)
+                            .background(Color.secondaryAccent)
+                            .clipShape(Circle())
+                            .overlay(Circle().stroke(Color.darkBackground, lineWidth: 2))
+                            .offset(x: 2, y: -2)
                     }
                 }
-                .background(Color.darkBackground)
+                .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Filtros")
+            .padding(.trailing, 20)
+            .padding(.bottom, 22)
         }
+        .background(Color.darkBackground)
         .navigationTitle(state.isMovie ? "Películas" : "Series")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showFilters = true
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                }
-            }
-        }
         .sheet(isPresented: $showFilters) {
             CatalogFiltersSheet(state: state) {
                 Task { await state.load(reset: true) }
@@ -95,6 +143,11 @@ private struct CatalogFiltersSheet: View {
             .navigationTitle("Filtros")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancelar") {
+                        dismiss()
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Aplicar") {
                         dismiss()
@@ -104,6 +157,6 @@ private struct CatalogFiltersSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 }

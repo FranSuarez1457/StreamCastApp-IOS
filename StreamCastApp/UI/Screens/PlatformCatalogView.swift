@@ -73,6 +73,11 @@ struct PlatformCatalogView: View {
         }
     }
 
+    /**
+     * Carga una página del catálogo de la plataforma OTT aplicando el filtro de tipo y género seleccionados.
+     *
+     * @param reset Si es true reinicia la lista y vuelve a la página 1.
+     */
     private func load(reset: Bool) async {
         if reset {
             page = 1

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @EnvironmentObject var router: AppRouter
-    @StateObject private var state = SearchState.shared
+    @ObservedObject private var state = SearchState.shared
     @State private var searchTask: Task<Void, Never>? = nil
 
     private let columns = [
@@ -75,20 +75,25 @@ struct SearchView: View {
                         HStack(spacing: 8) {
                             ForEach(state.categories, id: \.self) { cat in
                                 Button {
-                                    state.selectedCategory = cat
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        state.selectedCategory = cat
+                                    }
                                 } label: {
                                     Text(cat)
                                         .font(.caption.bold())
                                         .padding(.horizontal, 14)
-                                        .padding(.vertical, 7)
+                                        .padding(.vertical, 8)
                                         .background(state.selectedCategory == cat ? Color.primaryAccent : Color.darkCard)
                                         .foregroundStyle(.white)
                                         .clipShape(Capsule())
+                                        .contentShape(Capsule())
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal, 16)
                     }
+                    .zIndex(2)
 
                     // Grid de colecciones con imagen backdrop cinemática
                     let visibleCollections = state.collections.filter {
@@ -127,19 +132,24 @@ struct SearchView: View {
                     HStack(spacing: 8) {
                         ForEach(["Todo", "Películas", "Series"], id: \.self) { filter in
                             Button {
-                                state.selectedFilterType = filter
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    state.selectedFilterType = filter
+                                }
                             } label: {
                                 Text(filter)
                                     .font(.caption.bold())
                                     .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
+                                    .padding(.vertical, 7)
                                     .background(state.selectedFilterType == filter ? Color.primaryAccentBright : Color.darkCard)
                                     .foregroundStyle(.white)
                                     .clipShape(Capsule())
+                                    .contentShape(Capsule())
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
+                    .zIndex(2)
 
                     LazyVGrid(columns: columns, spacing: 16) {
                         ForEach(state.filteredResults) { item in
@@ -175,57 +185,58 @@ private struct CollectionCardView: View {
     let collection: ExploreCollection
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .bottomLeading) {
-                AsyncImage(url: URL(string: collection.imageUrl)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        Rectangle().fill(Color.darkCard)
+        ZStack(alignment: .bottomLeading) {
+            Color.darkCard
+                .overlay {
+                    AsyncImage(url: URL(string: collection.imageUrl)) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            Color.darkCard
+                        }
                     }
+                    .allowsHitTesting(false)
                 }
-                .frame(width: geo.size.width, height: 115)
                 .clipped()
 
-                LinearGradient(
-                    colors: [Color.black.opacity(0.25), Color.black.opacity(0.88)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: geo.size.width, height: 115)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(collection.tag)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primaryAccent.opacity(0.85))
-                        .clipShape(Capsule())
-
-                    Text(collection.title)
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    Text(collection.subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(Color.textSecondary)
-                        .lineLimit(1)
-                }
-                .padding(10)
-                .frame(width: geo.size.width, alignment: .leading)
-            }
-            .frame(width: geo.size.width, height: 115)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            LinearGradient(
+                colors: [Color.black.opacity(0.25), Color.black.opacity(0.88)],
+                startPoint: .top,
+                endPoint: .bottom
             )
+            .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(collection.tag)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primaryAccent.opacity(0.85))
+                    .clipShape(Capsule())
+
+                Text(collection.title)
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(collection.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(Color.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(height: 115)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 }

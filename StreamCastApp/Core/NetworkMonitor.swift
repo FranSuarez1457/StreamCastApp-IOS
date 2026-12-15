@@ -13,6 +13,9 @@ final class NetworkMonitor: ObservableObject {
     private let queue = DispatchQueue(label: "com.streamcastapp.networkmonitor")
     private var wasOffline = false
 
+    /**
+     * Inicializa el monitor de red NWPathMonitor en una cola dedicada y notifica cuando se recupera la conexión.
+     */
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied

@@ -3,7 +3,8 @@ import SwiftUI
 struct ProfileView: View {
     @EnvironmentObject var router: AppRouter
     @EnvironmentObject var supabase: SupabaseClient
-    @StateObject private var state = ProfileState.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var state = ProfileState.shared
 
     @State private var showRdDialog = false
     @State private var rdInput = ""
@@ -14,6 +15,7 @@ struct ProfileView: View {
     @State private var importCode = ""
     @State private var selectedList: UserListRecord? = nil
     @State private var selectedListItems: [MediaItem] = []
+    @State private var favoriteToRemove: MediaItem? = nil
 
     var body: some View {
         ScrollView {
@@ -97,9 +99,45 @@ struct ProfileView: View {
                 .amethystCard(cornerRadius: 12)
                 .padding(.horizontal, 16)
 
-                // Mi Lista (Favoritos)
-                MediaHorizontalRow(title: "Mi Lista", items: state.savedList) { item in
-                    router.navigate(to: .mediaDetail(item))
+                // Mi Lista (Favoritos) con opción de eliminar elementos
+                if !state.savedList.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Mi Lista")
+                            .font(.headline.bold())
+                            .foregroundStyle(Color.textPrimary)
+                            .padding(.horizontal, 16)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 12) {
+                                ForEach(state.savedList) { item in
+                                    ZStack(alignment: .topLeading) {
+                                        MediaPosterItem(item: item) {
+                                            router.navigate(to: .mediaDetail(item))
+                                        }
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                favoriteToRemove = item
+                                            } label: {
+                                                Label("Quitar de Mi Lista", systemImage: "trash")
+                                            }
+                                        }
+
+                                        Button {
+                                            favoriteToRemove = item
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 21))
+                                                .foregroundStyle(.white, Color.black.opacity(0.75))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(6)
+                                        .accessibilityLabel("Quitar \(item.title) de Mi Lista")
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
                 }
 
                 // Listas personalizadas
@@ -172,10 +210,34 @@ struct ProfileView: View {
             .padding(.vertical, 16)
         }
         .background(Color.darkBackground)
+        .refreshable {
+            await state.loadAll()
+        }
         .navigationTitle("Perfil")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await state.loadAll()
+        }
+        .onAppear {
+            Task { await state.loadAll() }
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active {
+                Task { await state.loadAll() }
+            }
+        }
+        .alert("Quitar de Mi Lista", isPresented: Binding(
+            get: { favoriteToRemove != nil },
+            set: { if !$0 { favoriteToRemove = nil } }
+        )) {
+            Button("Quitar", role: .destructive) {
+                if let item = favoriteToRemove {
+                    Task { await removeFromMyList(item) }
+                }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("¿Quieres eliminar \"\(favoriteToRemove?.title ?? "")\" de Mi Lista?")
         }
         .alert("API Key de Real-Debrid", isPresented: $showRdDialog) {
             TextField("Pega tu token aquí", text: $rdInput)
@@ -214,26 +276,146 @@ struct ProfileView: View {
         }
         .sheet(item: $selectedList) { list in
             NavigationStack {
-                List {
-                    ForEach(selectedListItems) { item in
-                        Button {
-                            selectedList = nil
-                            router.navigate(to: .mediaDetail(item))
-                        } label: {
-                            Text(item.title).foregroundStyle(Color.textPrimary)
+                Group {
+                    if selectedListItems.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "film.stack")
+                                .font(.system(size: 40))
+                                .foregroundStyle(Color.primaryAccentGlow)
+                            Text("Esta lista no tiene películas ni series todavía.")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
                         }
-                        .listRowBackground(Color.darkCard)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(selectedListItems) { item in
+                                HStack(spacing: 12) {
+                                    Button {
+                                        selectedList = nil
+                                        router.navigate(to: .mediaDetail(item))
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            AsyncImage(url: URL(string: item.posterUrl ?? "")) { phase in
+                                                switch phase {
+                                                case .success(let img): img.resizable().scaledToFill()
+                                                default: Rectangle().fill(Color.darkCardElevated)
+                                                }
+                                            }
+                                            .frame(width: 44, height: 64)
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .allowsHitTesting(false)
+
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(item.title)
+                                                    .font(.subheadline.bold())
+                                                    .foregroundStyle(Color.textPrimary)
+                                                    .lineLimit(2)
+
+                                                HStack(spacing: 8) {
+                                                    if let year = item.year, !year.isEmpty {
+                                                        Text(year)
+                                                            .font(.caption2)
+                                                            .foregroundStyle(Color.textSecondary)
+                                                    }
+                                                    if let rating = item.rating, !rating.isEmpty {
+                                                        Text("★ \(rating)")
+                                                            .font(.caption2.bold())
+                                                            .foregroundStyle(Color.goldYellow)
+                                                    }
+                                                }
+                                            }
+                                            Spacer(minLength: 0)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if canEditList(list) {
+                                        Button(role: .destructive) {
+                                            Task { await removeFromCustomList(list: list, item: item) }
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.subheadline)
+                                                .foregroundStyle(Color.secondaryAccent)
+                                                .padding(8)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Quitar \(item.title) de \(list.name)")
+                                    }
+                                }
+                                .listRowBackground(Color.darkCard)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    if canEditList(list) {
+                                        Button(role: .destructive) {
+                                            Task { await removeFromCustomList(list: list, item: item) }
+                                        } label: {
+                                            Label("Eliminar", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                                .contextMenu {
+                                    if canEditList(list) {
+                                        Button(role: .destructive) {
+                                            Task { await removeFromCustomList(list: list, item: item) }
+                                        } label: {
+                                            Label("Quitar de la lista", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .scrollContentBackground(.hidden)
                     }
                 }
-                .scrollContentBackground(.hidden)
                 .background(Color.darkBackground)
                 .navigationTitle(list.name)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Cerrar") { selectedList = nil }
                     }
                 }
             }
+            .presentationDetents([.medium, .large])
         }
+    }
+
+    /**
+     * Comprueba si la lista personalizada pertenece al usuario actual y puede editarse.
+     *
+     * @param list Registro UserListRecord de la lista abierta.
+     * @return true si el usuario actual es propietario de la lista; false si es una lista ajena importada.
+     */
+    private func canEditList(_ list: UserListRecord) -> Bool {
+        list.userId.isEmpty || list.userId == supabase.userId
+    }
+
+    /**
+     * Elimina una película o serie de "Mi Lista" (favoritos) tanto en Supabase como en el estado local de la interfaz.
+     *
+     * @param item Elemento MediaItem que se desea retirar de "Mi Lista".
+     */
+    private func removeFromMyList(_ item: MediaItem) async {
+        withAnimation {
+            state.savedList.removeAll { $0.id == item.id }
+        }
+        try? await supabase.removeFavorite(mediaId: item.id)
+    }
+
+    /**
+     * Elimina una película o serie de una lista personalizada en Supabase y actualiza inmediatamente el listado mostrado.
+     *
+     * @param list Lista personalizada UserListRecord de la que se elimina el contenido.
+     * @param item Elemento MediaItem a retirar de dicha lista.
+     */
+    private func removeFromCustomList(list: UserListRecord, item: MediaItem) async {
+        withAnimation {
+            selectedListItems.removeAll { $0.id == item.id }
+        }
+        try? await supabase.removeMediaFromList(listId: list.id, mediaId: item.id)
     }
 }

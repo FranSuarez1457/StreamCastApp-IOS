@@ -22,16 +22,17 @@ struct LoginView: View {
 
             ScrollView {
                 VStack(spacing: 28) {
-                    VStack(spacing: 10) {
-                        Image(systemName: "play.tv.fill")
-                            .font(.system(size: 54))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [Color.primaryAccentBright, Color.secondaryAccent],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
+                    VStack(spacing: 12) {
+                        Image("app_logo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 96, height: 96)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
                             )
+                            .shadow(color: Color.primaryAccent.opacity(0.45), radius: 16, y: 6)
                         Text("StreamCast")
                             .font(.largeTitle.bold())
                             .foregroundStyle(Color.textPrimary)
@@ -111,6 +112,9 @@ struct LoginView: View {
         }
     }
 
+    /**
+     * Valida los campos del formulario y ejecuta el inicio de sesión o el registro contra Supabase Auth.
+     */
     private func submit() async {
         errorMessage = nil
         let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)

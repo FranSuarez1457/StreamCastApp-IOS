@@ -27,6 +27,9 @@ final class TmdbClient {
         return URLSession(configuration: config)
     }()
 
+    /**
+     * Inicializador privado para garantizar el acceso a TmdbClient mediante el singleton compartido.
+     */
     private init() {}
 
     // MARK: - Géneros TMDB en Español
@@ -41,6 +44,12 @@ final class TmdbClient {
         10766: "Telenovela", 10767: "Talk Show", 10768: "Guerra y Política"
     ]
 
+    /**
+     * Convierte el nombre de un género de película en español a su identificador numérico de TMDB.
+     *
+     * @param name Nombre del género seleccionado en la interfaz.
+     * @return Identificador TMDB en formato String, o nil si corresponde a "Todos los géneros" o no existe.
+     */
     static func movieGenreId(for name: String) -> String? {
         switch name {
         case "Acción": return "28"
@@ -63,6 +72,12 @@ final class TmdbClient {
         }
     }
 
+    /**
+     * Convierte el nombre de un género de serie en español a su identificador numérico de TMDB.
+     *
+     * @param name Nombre del género de TV seleccionado en la interfaz.
+     * @return Identificador TMDB en formato String, o nil si no tiene equivalencia.
+     */
     static func tvGenreId(for name: String) -> String? {
         switch name {
         case "Acción y Aventura": return "10759"
@@ -80,6 +95,12 @@ final class TmdbClient {
         }
     }
 
+    /**
+     * Mapea el nombre comercial de una plataforma OTT en España a su watch_provider ID en TMDB.
+     *
+     * @param name Nombre de la plataforma (Netflix, Max, Disney+, Prime Video, etc.).
+     * @return Identificador numérico en formato String para TMDB, o nil si es "Todas".
+     */
     static func platformId(for name: String) -> String? {
         switch name {
         case "Netflix": return "8"
@@ -95,6 +116,14 @@ final class TmdbClient {
     }
 
     // MARK: - Requests base
+    /**
+     * Realiza una petición GET a la API v3 de TMDB adjuntando automáticamente la api_key y parseando la respuesta JSON.
+     *
+     * @param path Ruta del endpoint TMDB (por ejemplo, "/movie/popular").
+     * @param queryItems Parámetros de consulta adicionales (idioma, página, filtros).
+     * @return Diccionario JSON deserializado con la respuesta del servidor.
+     * @throws URLError si la URL es inválida, el código HTTP no es 2xx o el JSON no puede parsearse.
+     */
     private func fetchJSON(path: String, queryItems: [URLQueryItem] = []) async throws -> [String: Any] {
         var components = URLComponents(string: "\(Constants.tmdbBaseURL)\(path)")!
         var items = queryItems
@@ -116,6 +145,12 @@ final class TmdbClient {
     }
 
     // MARK: - Catálogos y Tendencias
+    /**
+     * Obtiene las tendencias semanales globales (películas y series) en español para el banner principal.
+     *
+     * @return Arreglo de MediaItem en tendencia.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getTrending() async throws -> [MediaItem] {
         let json = try await fetchJSON(
             path: "/trending/all/week",
@@ -124,6 +159,13 @@ final class TmdbClient {
         return parseMediaList(json)
     }
 
+    /**
+     * Obtiene una página del catálogo de películas populares en español desde TMDB.
+     *
+     * @param page Número de página a solicitar (por defecto 1).
+     * @return Arreglo de MediaItem de tipo película.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getPopularMovies(page: Int = 1) async throws -> [MediaItem] {
         let json = try await fetchJSON(
             path: "/movie/popular",
@@ -135,6 +177,13 @@ final class TmdbClient {
         return parseMediaList(json, forcedType: "movie")
     }
 
+    /**
+     * Obtiene una página del catálogo de series populares en español desde TMDB.
+     *
+     * @param page Número de página a solicitar (por defecto 1).
+     * @return Arreglo de MediaItem de tipo serie.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getPopularSeries(page: Int = 1) async throws -> [MediaItem] {
         let json = try await fetchJSON(
             path: "/tv/popular",
@@ -146,6 +195,13 @@ final class TmdbClient {
         return parseMediaList(json, forcedType: "serie")
     }
 
+    /**
+     * Obtiene una página de las películas mejor valoradas ("Joyas Aclamadas") en español desde TMDB.
+     *
+     * @param page Número de página a solicitar (por defecto 1).
+     * @return Arreglo de MediaItem ordenados por valoración.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getTopRatedMovies(page: Int = 1) async throws -> [MediaItem] {
         let json = try await fetchJSON(
             path: "/movie/top_rated",
@@ -157,6 +213,14 @@ final class TmdbClient {
         return parseMediaList(json, forcedType: "movie")
     }
 
+    /**
+     * Obtiene recomendaciones personalizadas en TMDB a partir de una película o serie concreta.
+     *
+     * @param tmdbId Identificador numérico TMDB del título de referencia.
+     * @param isSeries Indica si la referencia es una serie (true) o una película (false).
+     * @return Arreglo de MediaItem recomendados.
+     * @throws Error de red o parseo si falla la consulta a TMDB.
+     */
     func getRecommendations(tmdbId: Int, isSeries: Bool) async throws -> [MediaItem] {
         let endpointType = isSeries ? "tv" : "movie"
         let json = try await fetchJSON(
@@ -166,6 +230,14 @@ final class TmdbClient {
         return parseMediaList(json, forcedType: isSeries ? "serie" : "movie")
     }
 
+    /**
+     * Obtiene títulos similares en TMDB para una película o serie determinada.
+     *
+     * @param tmdbId Identificador numérico TMDB del título base.
+     * @param isSeries Indica si el contenido base es una serie (true) o película (false).
+     * @return Arreglo de MediaItem similares.
+     * @throws Error de red o parseo si falla la consulta a TMDB.
+     */
     func getSimilar(tmdbId: Int, isSeries: Bool) async throws -> [MediaItem] {
         let endpointType = isSeries ? "tv" : "movie"
         let json = try await fetchJSON(
@@ -175,6 +247,14 @@ final class TmdbClient {
         return parseMediaList(json, forcedType: isSeries ? "serie" : "movie")
     }
 
+    /**
+     * Realiza una búsqueda multi-entidad (películas y series) por texto libre en TMDB.
+     *
+     * @param query Cadena de búsqueda introducida por el usuario.
+     * @param page Número de página de resultados (por defecto 1).
+     * @return Arreglo paginado de MediaItem coincidentes.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func searchMulti(query: String, page: Int = 1) async throws -> [MediaItem] {
         let json = try await fetchJSON(
             path: "/search/multi",
@@ -188,6 +268,18 @@ final class TmdbClient {
     }
 
     // MARK: - Catálogo General con Filtros
+    /**
+     * Consulta el endpoint /discover de TMDB aplicando filtros combinables de ordenación, género, plataforma ES y festividad.
+     *
+     * @param type Tipo de catálogo ("movie" o "tv").
+     * @param page Número de página a consultar.
+     * @param sort Criterio de ordenación ("Populares", "Mejor valoradas", "Más recientes" o "A - Z").
+     * @param genreName Nombre del género en español o "Todos los géneros".
+     * @param platformName Nombre de la plataforma OTT o "Todas".
+     * @param holidayName Temática festiva ("Navidad", "Halloween", "San Valentín", "Verano" o "Todas").
+     * @return Arreglo de MediaItem filtrados según los parámetros indicados.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getGeneralCatalog(
         type: String, // "movie" o "tv"
         page: Int,
@@ -247,6 +339,16 @@ final class TmdbClient {
     }
 
     // MARK: - Catálogo por Plataforma
+    /**
+     * Obtiene el catálogo filtrado por una plataforma de streaming concreta en España (región ES).
+     *
+     * @param providerId Identificador numérico TMDB del proveedor de streaming.
+     * @param typeFilter Filtro de tipo ("Todo", "Películas" o "Series").
+     * @param genreName Nombre del género en español o "Todos los géneros".
+     * @param page Número de página a solicitar.
+     * @return Arreglo combinado de MediaItem disponibles en la plataforma seleccionada.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func getFilteredCatalog(
         providerId: Int,
         typeFilter: String, // "Todo", "Películas", "Series"
@@ -292,6 +394,14 @@ final class TmdbClient {
     }
 
     // MARK: - Colecciones Explorar
+    /**
+     * Agrega y deduplica los títulos pertenecientes a una colección editorial (sagas, colecciones TMDB, IDs manuales y discover).
+     *
+     * @param collection Definición ExploreCollection con los IDs de colección, compañías, títulos manuales, géneros o keywords.
+     * @param page Número de página para las consultas /discover (en página 1 se incluyen además los títulos curados).
+     * @return Arreglo único de MediaItem pertenecientes a la colección.
+     * @throws Error de red si ocurre un fallo no controlado.
+     */
     func fetchExploreCollection(collection: ExploreCollection, page: Int = 1) async throws -> [MediaItem] {
         var collected: [MediaItem] = []
 
@@ -355,6 +465,13 @@ final class TmdbClient {
     }
 
     // MARK: - Detalles de Película y Serie
+    /**
+     * Obtiene los detalles completos de una película desde TMDB (sinopsis, géneros, año, duración en minutos y nota media).
+     *
+     * @param tmdbId Identificador numérico TMDB de la película.
+     * @return Estructura MovieFullDetails con la ficha completa.
+     * @throws Error de red o parseo si falla la consulta a TMDB.
+     */
     func fetchMovieFullDetails(tmdbId: Int) async throws -> MovieFullDetails {
         let json = try await fetchJSON(
             path: "/movie/\(tmdbId)",
@@ -379,6 +496,13 @@ final class TmdbClient {
         )
     }
 
+    /**
+     * Obtiene los detalles completos de una serie desde TMDB incluyendo sus temporadas válidas (season_number > 0).
+     *
+     * @param tmdbId Identificador numérico TMDB de la serie.
+     * @return Estructura SeriesFullDetails con sinopsis, géneros, año y títulos de temporadas.
+     * @throws Error de red o parseo si falla la consulta a TMDB.
+     */
     func fetchSeriesFullDetails(tmdbId: Int) async throws -> SeriesFullDetails {
         let json = try await fetchJSON(
             path: "/tv/\(tmdbId)",
@@ -405,6 +529,14 @@ final class TmdbClient {
         )
     }
 
+    /**
+     * Descarga el listado de episodios de una temporada específica de una serie desde TMDB.
+     *
+     * @param tmdbId Identificador numérico TMDB de la serie.
+     * @param seasonNumber Número de temporada a consultar.
+     * @return Arreglo de Episode con título, duración, miniatura y sinopsis.
+     * @throws Error de red o parseo si falla la consulta a TMDB.
+     */
     func fetchSeasonEpisodes(tmdbId: Int, seasonNumber: Int) async throws -> [Episode] {
         let json = try await fetchJSON(
             path: "/tv/\(tmdbId)/season/\(seasonNumber)",
@@ -434,6 +566,14 @@ final class TmdbClient {
         }
     }
 
+    /**
+     * Consulta los proveedores de streaming/alquiler/compra donde está disponible un título en España (ES).
+     *
+     * @param tmdbId Identificador numérico TMDB del título.
+     * @param isSeries Indica si se trata de una serie (true) o película (false).
+     * @return Arreglo sin duplicados con los nombres comerciales de las plataformas disponibles en España.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func fetchWatchProviders(tmdbId: Int, isSeries: Bool) async throws -> [String] {
         let endpointType = isSeries ? "tv" : "movie"
         let json = try await fetchJSON(path: "/\(endpointType)/\(tmdbId)/watch/providers")
@@ -455,6 +595,14 @@ final class TmdbClient {
         return names
     }
 
+    /**
+     * Obtiene el identificador externo de IMDb (formato "ttXXXXXXX") asociado a una película o serie de TMDB.
+     *
+     * @param tmdbId Identificador numérico TMDB del contenido.
+     * @param isSeries Indica si el contenido es una serie (true) o una película (false).
+     * @return Cadena con el IMDb ID si existe, o nil si TMDB no dispone de él.
+     * @throws Error de red o parseo si falla la llamada a TMDB.
+     */
     func fetchImdbId(tmdbId: Int, isSeries: Bool) async throws -> String? {
         let endpointType = isSeries ? "tv" : "movie"
         let json = try await fetchJSON(path: "/\(endpointType)/\(tmdbId)/external_ids")
@@ -463,11 +611,25 @@ final class TmdbClient {
     }
 
     // MARK: - Parseo
+    /**
+     * Transforma el arreglo "results" de una respuesta JSON de TMDB en una lista de MediaItem válidos.
+     *
+     * @param json Diccionario JSON devuelto por TMDB.
+     * @param forcedType Tipo forzado opcional ("movie" o "serie") cuando el endpoint no incluye media_type.
+     * @return Arreglo de MediaItem parseados correctamente.
+     */
     private func parseMediaList(_ json: [String: Any], forcedType: String? = nil) -> [MediaItem] {
         guard let results = json["results"] as? [[String: Any]] else { return [] }
         return results.compactMap { parseSingleItem($0, forcedType: forcedType) }
     }
 
+    /**
+     * Convierte un diccionario JSON individual de TMDB en un MediaItem, descartando personas y elementos sin póster.
+     *
+     * @param dict Diccionario JSON correspondiente a una película o serie.
+     * @param forcedType Tipo de medio forzado opcional ("movie" o "serie").
+     * @return Instancia MediaItem construida, o nil si el elemento no cumple los requisitos mínimos.
+     */
     private func parseSingleItem(_ dict: [String: Any], forcedType: String? = nil) -> MediaItem? {
         if let mediaType = dict["media_type"] as? String, mediaType == "person" {
             return nil
