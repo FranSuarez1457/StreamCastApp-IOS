@@ -49,11 +49,21 @@ final class SupabaseClient: ObservableObject {
     @Published var realDebridKey: String? = nil
 
     private let defaults = UserDefaults.standard
-    private let session = URLSession.shared
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 30
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    /// Tarea compartida de refresco de token para evitar colisiones de rotación de refresh_token entre llamadas paralelas.
+    private var activeRefreshTask: Task<String?, Never>? = nil
 
     private enum Keys {
         static let accessToken = "sb_access_token"
         static let refreshToken = "sb_refresh_token"
+        static let expiresAt = "sb_expires_at"
         static let userId = "sb_user_id"
         static let userEmail = "sb_user_email"
         static let userName = "sb_user_name"
@@ -91,18 +101,133 @@ final class SupabaseClient: ObservableObject {
     }
 
     var accessToken: String? { defaults.string(forKey: Keys.accessToken) }
+    var refreshToken: String? { defaults.string(forKey: Keys.refreshToken) }
     var userId: String? { defaults.string(forKey: Keys.userId) }
 
     /**
-     * Cierra la sesión activa eliminando tokens, perfil y clave Real-Debrid de UserDefaults y del estado en memoria.
+     * Cierra la sesión activa eliminando tokens, perfil, clave Real-Debrid y reseteando el estado en memoria de todas las pantallas.
      */
     func logout() {
-        [Keys.accessToken, Keys.refreshToken, Keys.userId, Keys.userEmail, Keys.userName, Keys.userUsername, Keys.realDebrid].forEach {
+        activeRefreshTask?.cancel()
+        activeRefreshTask = nil
+        [
+            Keys.accessToken, Keys.refreshToken, Keys.expiresAt,
+            Keys.userId, Keys.userEmail, Keys.userName, Keys.userUsername, Keys.realDebrid
+        ].forEach {
             defaults.removeObject(forKey: $0)
         }
         isLoggedIn = false
         currentUser = nil
         realDebridKey = nil
+        HomeState.shared.resetForAccountChange()
+        ProfileState.shared.resetForAccountChange()
+    }
+
+    // MARK: - Gestión de JWT y Renovación Automática (HTTP 401)
+    /**
+     * Decodifica el claim `exp` (segundos Unix) de un token JWT de Supabase para detectar caducidad antes de enviar la petición.
+     *
+     * @param jwt Cadena JWT en formato header.payload.signature.
+     * @return Marca temporal Unix en segundos de expiración, o nil si no puede decodificarse.
+     */
+    private func extractJwtExpiration(_ jwt: String) -> TimeInterval? {
+        let segments = jwt.split(separator: ".")
+        guard segments.count >= 2 else { return nil }
+        var base64 = String(segments[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = base64.count % 4
+        if remainder > 0 {
+            base64 += String(repeating: "=", count: 4 - remainder)
+        }
+        guard let data = Data(base64Encoded: base64),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = json["exp"] as? TimeInterval else {
+            return nil
+        }
+        return exp
+    }
+
+    /**
+     * Devuelve un access_token JWT vigente, renovándolo automáticamente con refresh_token si falta menos de 60 segundos para caducar.
+     *
+     * @param forceRefresh Si es true fuerza la renovación con Supabase Auth aunque el token local no parezca caducado.
+     * @return Token JWT válido o nil si no hay sesión o no se pudo renovar.
+     */
+    func ensureValidAccessToken(forceRefresh: Bool = false) async -> String? {
+        guard let uid = userId, !uid.isEmpty else { return nil }
+        let currentToken = accessToken
+
+        if !forceRefresh, let token = currentToken, !token.isEmpty {
+            var exp = defaults.double(forKey: Keys.expiresAt)
+            if exp <= 0, let decodedExp = extractJwtExpiration(token) {
+                exp = decodedExp
+                defaults.set(decodedExp, forKey: Keys.expiresAt)
+            }
+            let now = Date().timeIntervalSince1970
+            if exp <= 0 || exp > now + 60 {
+                return token
+            }
+        }
+
+        return await refreshSessionToken()
+    }
+
+    /**
+     * Renueva la sesión de usuario en Supabase Auth mediante `grant_type=refresh_token` deduplicando peticiones concurrentes.
+     *
+     * @return Nuevo access_token JWT si la renovación tuvo éxito, o nil si falló.
+     */
+    private func refreshSessionToken() async -> String? {
+        if let existing = activeRefreshTask {
+            return await existing.value
+        }
+
+        let task = Task<String?, Never> { [weak self] in
+            guard let self else { return nil }
+            guard let storedRefresh = self.refreshToken, !storedRefresh.isEmpty else {
+                return nil
+            }
+
+            do {
+                let req = try self.makeRequest(
+                    path: "/auth/v1/token?grant_type=refresh_token",
+                    method: "POST",
+                    body: ["refresh_token": storedRefresh],
+                    useUserToken: false
+                )
+                let (obj, http) = try await self.executeJSON(req)
+
+                if (200..<300).contains(http.statusCode),
+                   let dict = obj as? [String: Any],
+                   let newAccess = dict["access_token"] as? String,
+                   !newAccess.isEmpty {
+                    let newRefresh = (dict["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? storedRefresh
+                    let expiresIn = (dict["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+                    let newExpiresAt = Date().timeIntervalSince1970 + expiresIn
+
+                    self.defaults.set(newAccess, forKey: Keys.accessToken)
+                    self.defaults.set(newRefresh, forKey: Keys.refreshToken)
+                    self.defaults.set(newExpiresAt, forKey: Keys.expiresAt)
+                    return newAccess
+                }
+
+                // Si Supabase rechaza el refresh_token (400/401), la sesión ha expirado definitivamente
+                if http.statusCode == 400 || http.statusCode == 401 {
+                    print("[Supabase] Refresh token rechazado (HTTP \(http.statusCode)); cerrando sesión para re-autenticar.")
+                    self.logout()
+                }
+            } catch {
+                // Error de red temporal: conservar sesión local para modo offline
+                print("[Supabase] Error de red al renovar token: \(error.localizedDescription)")
+            }
+            return nil
+        }
+
+        activeRefreshTask = task
+        let result = await task.value
+        activeRefreshTask = nil
+        return result
     }
 
     // MARK: - Helpers HTTP
@@ -113,7 +238,8 @@ final class SupabaseClient: ObservableObject {
      * @param method Verbo HTTP ("GET", "POST", "PATCH" o "DELETE").
      * @param body Objeto serializable a JSON para el cuerpo de la petición (opcional).
      * @param prefer Valor opcional de la cabecera HTTP Prefer (por ejemplo, "resolution=merge-duplicates").
-     * @param useUserToken Indica si debe autenticarse con el JWT del usuario (true) o con la anonKey pública (false).
+     * @param useUserToken Indica si debe autenticarse con el JWT del usuario (true) o de forma anónima (false).
+     * @param tokenOverride Token JWT explícito ya validado para esta petición (opcional).
      * @return Instancia URLRequest lista para ejecutarse.
      * @throws URLError o error de serialización JSON si la URL o el cuerpo son inválidos.
      */
@@ -122,7 +248,8 @@ final class SupabaseClient: ObservableObject {
         method: String = "GET",
         body: Any? = nil,
         prefer: String? = nil,
-        useUserToken: Bool = true
+        useUserToken: Bool = true,
+        tokenOverride: String? = nil
     ) throws -> URLRequest {
         guard let url = URL(string: "\(Constants.supabaseURL)\(path)") else {
             throw URLError(.badURL)
@@ -132,8 +259,12 @@ final class SupabaseClient: ObservableObject {
         request.setValue(Constants.supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let bearer = (useUserToken ? accessToken : nil) ?? Constants.supabaseAnonKey
-        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if useUserToken {
+            let bearer = tokenOverride ?? accessToken
+            if let bearer, !bearer.isEmpty {
+                request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            }
+        }
 
         if let prefer {
             request.setValue(prefer, forHTTPHeaderField: "Prefer")
@@ -159,13 +290,230 @@ final class SupabaseClient: ObservableObject {
         if data.isEmpty {
             return ([:], http)
         }
-        let parsed = try JSONSerialization.jsonObject(with: data)
-        return (parsed, http)
+        if let parsed = try? JSONSerialization.jsonObject(with: data) {
+            return (parsed, http)
+        }
+        let rawText = String(data: data, encoding: .utf8) ?? ""
+        return (["message": rawText], http)
+    }
+
+    /**
+     * Ejecuta una petición autenticada contra Supabase renovando automáticamente el JWT si caducó o si el servidor responde HTTP 401.
+     *
+     * @param path Ruta relativa del endpoint PostgREST o Auth.
+     * @param method Verbo HTTP ("GET", "POST", "PATCH" o "DELETE").
+     * @param body Cuerpo JSON opcional.
+     * @param prefer Cabecera Prefer opcional.
+     * @return Tupla con el objeto JSON deserializado y el HTTPURLResponse final.
+     * @throws URLError(.userAuthenticationRequired) si no existe token válido, o error de red.
+     */
+    private func executeAuthenticatedJSON(
+        path: String,
+        method: String = "GET",
+        body: Any? = nil,
+        prefer: String? = nil
+    ) async throws -> (Any, HTTPURLResponse) {
+        guard let token = await ensureValidAccessToken(forceRefresh: false) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+
+        let req = try makeRequest(
+            path: path,
+            method: method,
+            body: body,
+            prefer: prefer,
+            useUserToken: true,
+            tokenOverride: token
+        )
+        let (obj, http) = try await executeJSON(req)
+
+        if http.statusCode == 401 {
+            if let refreshed = await ensureValidAccessToken(forceRefresh: true) {
+                let retryReq = try makeRequest(
+                    path: path,
+                    method: method,
+                    body: body,
+                    prefer: prefer,
+                    useUserToken: true,
+                    tokenOverride: refreshed
+                )
+                return try await executeJSON(retryReq)
+            }
+        }
+
+        return (obj, http)
+    }
+
+    /**
+     * Verifica que una respuesta HTTP de Supabase tenga código 2xx; en caso contrario lanza un NSError descriptivo.
+     *
+     * @param obj Objeto JSON devuelto por Supabase.
+     * @param http Respuesta HTTPURLResponse obtenida.
+     * @throws NSError con el código HTTP y el mensaje devuelto por PostgREST/Auth.
+     */
+    private func ensureSuccess(_ obj: Any, _ http: HTTPURLResponse) throws {
+        guard (200..<300).contains(http.statusCode) else {
+            let dict = obj as? [String: Any]
+            let msg = dict?["message"] as? String ?? dict?["error_description"] as? String ?? dict?["msg"] as? String ?? "HTTP \(http.statusCode)"
+            print("[Supabase] Error HTTP \(http.statusCode): \(msg)")
+            throw NSError(domain: "Supabase", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+    }
+
+    /**
+     * Codifica un valor de filtro para consultas PostgREST escapando caracteres reservados de URL y operadores.
+     *
+     * @param value Cadena sin codificar (por ejemplo, UUID, media_id, enlace o título).
+     * @return Cadena segura con percent-encoding UTF-8.
+     */
+    private func encodeQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+#/?,()")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    /**
+     * Envuelve y escapa un valor entre comillas dobles para operadores PostgREST `in.(...)` y `or=(...)`,
+     * evitando errores HTTP 400 cuando contiene `:` (`tmdb://movie/...`, `Spider-Man: ...`), `,`, `/` o paréntesis.
+     *
+     * @param value Cadena original a entrecomillar.
+     * @return Cadena escapada y codificada para insertarse en la URL de PostgREST.
+     */
+    private func postgrestQuotedEncoded(_ value: String) -> String {
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return encodeQueryValue("\"\(escaped)\"")
+    }
+
+    /**
+     * Genera todas las variantes de clave válidas en Supabase para un mismo título (ID numérico y URIs `tmdb://...`)
+     * garantizando compatibilidad total entre filas antiguas y el formato actual de Android/iOS.
+     *
+     * @param rawId Identificador o enlace recibido (por ejemplo, "81188" o "tmdb://movie/81188").
+     * @param isSeries Tipo opcional para restringir la URI a película o serie (nil incluye ambas variantes).
+     * @return Lista sin duplicados de claves candidatas.
+     */
+    private func linkCandidates(for rawId: String, isSeries: Bool? = nil) -> [String] {
+        var candidates: [String] = []
+        let trimmed = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            candidates.append(trimmed)
+        }
+        if let tid = MediaItem.extractTmdbId(from: trimmed) {
+            let bare = "\(tid)"
+            if !candidates.contains(bare) { candidates.append(bare) }
+            if isSeries != true {
+                let movieUri = "tmdb://movie/\(tid)"
+                if !candidates.contains(movieUri) { candidates.append(movieUri) }
+            }
+            if isSeries != false {
+                for uri in ["tmdb://tv/\(tid)", "tmdb://serie/\(tid)", "tmdb://series/\(tid)"] where !candidates.contains(uri) {
+                    candidates.append(uri)
+                }
+            }
+        }
+        return candidates
+    }
+
+    /**
+     * Construye el valor canónico de `link` para nuevas inserciones en `watched` y `favorites`,
+     * respetando el formato URI `tmdb://movie/<id>` / `tmdb://tv/<id>` compatible con la restricción UNIQUE (user_id, link).
+     *
+     * @param item Elemento MediaItem a persistir.
+     * @return Cadena `link` normalizada y no vacía.
+     */
+    private func canonicalWatchedLink(for item: MediaItem) -> String {
+        if let existingLink = item.link?.trimmingCharacters(in: .whitespacesAndNewlines),
+           existingLink.lowercased().hasPrefix("tmdb://") {
+            return existingLink
+        }
+        if let tid = item.tmdbId {
+            return item.isSeries ? "tmdb://tv/\(tid)" : "tmdb://movie/\(tid)"
+        }
+        return item.remoteKey
+    }
+
+    /**
+     * Extrae una representación de texto no vacía a partir de un valor JSON que puede ser String o NSNumber.
+     *
+     * @param value Valor crudo proveniente de un diccionario JSON deserializado.
+     * @return Cadena recortada si tiene contenido, o nil en caso contrario.
+     */
+    private func nonEmptyString(_ value: Any?) -> String? {
+        if let str = value as? String {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        if let num = value as? NSNumber {
+            return num.stringValue
+        }
+        return nil
+    }
+
+    /**
+     * Transforma un arreglo de filas PostgREST (favorites, watched o list_items) en MediaItem deduplicados y con IDs seguros.
+     * Nunca usa el PK numérico interno `id` de Supabase como ID de TMDB para evitar abrir películas distintas al pulsar.
+     *
+     * @param rows Filas JSON devueltas por Supabase.
+     * @return Arreglo limpio y deduplicado de MediaItem.
+     */
+    private func parseMediaItems(from rows: [[String: Any]]) -> [MediaItem] {
+        var result: [MediaItem] = []
+        var seen = Set<String>()
+
+        for (index, row) in rows.enumerated() {
+            let mediaIdVal = nonEmptyString(row["media_id"])
+            let linkVal = nonEmptyString(row["link"])
+            let titleVal = nonEmptyString(row["title"]) ?? "Contenido"
+            let rawType = nonEmptyString(row["media_type"]) ?? "movie"
+            let inferredFromLink: String? = {
+                let lowerLink = (linkVal ?? mediaIdVal ?? "").lowercased()
+                if lowerLink.hasPrefix("tmdb://tv/") || lowerLink.hasPrefix("tmdb://serie") {
+                    return "serie"
+                }
+                return nil
+            }()
+            let normalizedType = MediaItem.normalizeMediaType(inferredFromLink ?? rawType)
+            let posterVal = MediaItem.normalizePosterUrl(nonEmptyString(row["poster_url"]))
+            let ratingVal = nonEmptyString(row["rating"])
+            let rawPlatform = nonEmptyString(row["platform"])
+            let platformVal = (rawPlatform?.uppercased() == "EMPTY") ? nil : rawPlatform
+
+            // Priorizar media_id o link; si ninguno existe, usar identificador sintético no numérico para que nunca choque con un TMDB ID
+            let resolvedId: String
+            if let mediaIdVal {
+                resolvedId = mediaIdVal
+            } else if let linkVal {
+                resolvedId = linkVal
+            } else if let pk = nonEmptyString(row["id"]) {
+                resolvedId = "row_\(pk)"
+            } else {
+                resolvedId = "title:\(titleVal)_\(index)"
+            }
+
+            let item = MediaItem(
+                id: resolvedId,
+                title: titleVal,
+                type: normalizedType,
+                posterUrl: posterVal,
+                backdropUrl: posterVal,
+                rating: ratingVal,
+                info: normalizedType == "serie" ? "Serie" : "Película",
+                link: linkVal ?? mediaIdVal,
+                platform: platformVal
+            )
+
+            if seen.insert(item.uniqueIdentityKey).inserted {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     // MARK: - Auth
     /**
-     * Inicia sesión de usuario en Supabase Auth mediante correo y contraseña y persiste la sesión localmente.
+     * Inicia sesión de usuario en Supabase Auth mediante correo y contraseña, limpia cachés de cuentas previas y persiste la sesión.
      *
      * @param email Correo electrónico de la cuenta.
      * @param password Contraseña del usuario.
@@ -189,29 +537,38 @@ final class SupabaseClient: ObservableObject {
 
         let access = dict["access_token"] as? String ?? ""
         let refresh = dict["refresh_token"] as? String ?? ""
+        let expiresIn = (dict["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+        let expiresAt = Date().timeIntervalSince1970 + expiresIn
         let userDict = dict["user"] as? [String: Any] ?? [:]
         let uid = userDict["id"] as? String ?? ""
         let meta = userDict["user_metadata"] as? [String: Any] ?? [:]
         let fullName = meta["full_name"] as? String ?? meta["name"] as? String ?? cleanEmail
         let username = meta["username"] as? String ?? cleanEmail.components(separatedBy: "@").first ?? "usuario"
 
+        // Limpiar el estado en memoria de cualquier cuenta anterior
+        HomeState.shared.resetForAccountChange()
+        ProfileState.shared.resetForAccountChange()
+
         defaults.set(access, forKey: Keys.accessToken)
         defaults.set(refresh, forKey: Keys.refreshToken)
+        defaults.set(expiresAt, forKey: Keys.expiresAt)
         defaults.set(uid, forKey: Keys.userId)
         defaults.set(cleanEmail, forKey: Keys.userEmail)
         defaults.set(fullName, forKey: Keys.userName)
         defaults.set(username, forKey: Keys.userUsername)
+        defaults.removeObject(forKey: Keys.realDebrid)
+        self.realDebridKey = nil
 
         let profile = UserProfile(id: uid, name: fullName, username: username, email: cleanEmail)
         self.currentUser = profile
         self.isLoggedIn = true
 
-        _ = try? await fetchRealDebridKey()
-        return profile
+        await refreshUserProfile()
+        return self.currentUser ?? profile
     }
 
     /**
-     * Registra un nuevo usuario en Supabase Auth comprobando primero que el username no esté ocupado y creando su perfil.
+     * Registra un nuevo usuario en Supabase Auth comprobando primero que el username no esté ocupado y creando su perfil en la tabla profiles.
      *
      * @param email Correo electrónico de registro.
      * @param password Contraseña elegida.
@@ -226,7 +583,7 @@ final class SupabaseClient: ObservableObject {
 
         // Verificar unicidad de username
         let checkReq = try makeRequest(
-            path: "/rest/v1/profiles?username=eq.\(cleanUser)&select=id",
+            path: "/rest/v1/profiles?username=eq.\(encodeQueryValue(cleanUser))&select=id",
             method: "GET",
             useUserToken: false
         )
@@ -242,6 +599,7 @@ final class SupabaseClient: ObservableObject {
                 "email": cleanEmail,
                 "password": password,
                 "data": [
+                    "name": fullName,
                     "full_name": fullName,
                     "username": cleanUser
                 ]
@@ -258,20 +616,33 @@ final class SupabaseClient: ObservableObject {
         if let access = dict["access_token"] as? String, !access.isEmpty,
            let userDict = dict["user"] as? [String: Any],
            let uid = userDict["id"] as? String {
+            let expiresIn = (dict["expires_in"] as? NSNumber)?.doubleValue ?? 3600
+            let expiresAt = Date().timeIntervalSince1970 + expiresIn
+
+            HomeState.shared.resetForAccountChange()
+            ProfileState.shared.resetForAccountChange()
+
             defaults.set(access, forKey: Keys.accessToken)
             defaults.set(dict["refresh_token"] as? String ?? "", forKey: Keys.refreshToken)
+            defaults.set(expiresAt, forKey: Keys.expiresAt)
             defaults.set(uid, forKey: Keys.userId)
             defaults.set(cleanEmail, forKey: Keys.userEmail)
             defaults.set(fullName, forKey: Keys.userName)
             defaults.set(cleanUser, forKey: Keys.userUsername)
+            defaults.removeObject(forKey: Keys.realDebrid)
+            self.realDebridKey = nil
 
-            let upsertReq = try makeRequest(
+            _ = try? await executeAuthenticatedJSON(
                 path: "/rest/v1/profiles",
                 method: "POST",
-                body: ["id": uid, "username": cleanUser, "full_name": fullName],
+                body: [
+                    "id": uid,
+                    "username": cleanUser,
+                    "name": fullName,
+                    "email": cleanEmail
+                ],
                 prefer: "resolution=merge-duplicates"
             )
-            _ = try? await executeJSON(upsertReq)
 
             let profile = UserProfile(id: uid, name: fullName, username: cleanUser, email: cleanEmail)
             self.currentUser = profile
@@ -280,6 +651,36 @@ final class SupabaseClient: ObservableObject {
         }
 
         return try await signIn(email: cleanEmail, password: password)
+    }
+
+    /**
+     * Sincroniza desde la tabla profiles el nombre, username, email y API Key de Real-Debrid del usuario autenticado.
+     */
+    func refreshUserProfile() async {
+        guard let uid = userId, !uid.isEmpty else { return }
+        do {
+            let (obj, http) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/profiles?id=eq.\(encodeQueryValue(uid))&select=id,name,username,email,real_debrid_key"
+            )
+            guard (200..<300).contains(http.statusCode),
+                  let arr = obj as? [[String: Any]],
+                  let row = arr.first else { return }
+
+            let name = nonEmptyString(row["name"]) ?? currentUser?.name
+            let username = nonEmptyString(row["username"]) ?? currentUser?.username
+            let email = nonEmptyString(row["email"]) ?? currentUser?.email
+            let rdKey = (row["real_debrid_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            if let name { defaults.set(name, forKey: Keys.userName) }
+            if let username { defaults.set(username, forKey: Keys.userUsername) }
+            if let email { defaults.set(email, forKey: Keys.userEmail) }
+            defaults.set(rdKey, forKey: Keys.realDebrid)
+
+            self.currentUser = UserProfile(id: uid, name: name, username: username, email: email)
+            self.realDebridKey = rdKey.isEmpty ? nil : rdKey
+        } catch {
+            print("[Supabase] Error sincronizando perfil: \(error.localizedDescription)")
+        }
     }
 
     // MARK: - Real-Debrid Key
@@ -292,14 +693,13 @@ final class SupabaseClient: ObservableObject {
     @discardableResult
     func fetchRealDebridKey() async throws -> String? {
         guard let uid = userId else { return nil }
-        let req = try makeRequest(path: "/rest/v1/profiles?id=eq.\(uid)&select=real_debrid_key")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode),
-              let arr = obj as? [[String: Any]],
-              let key = arr.first?["real_debrid_key"] as? String else {
-            return realDebridKey
-        }
-        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/profiles?id=eq.\(encodeQueryValue(uid))&select=real_debrid_key"
+        )
+        try ensureSuccess(obj, http)
+        guard let arr = obj as? [[String: Any]] else { return realDebridKey }
+        let rawKey = (arr.first?["real_debrid_key"] as? String) ?? ""
+        let clean = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         defaults.set(clean, forKey: Keys.realDebrid)
         self.realDebridKey = clean.isEmpty ? nil : clean
         return self.realDebridKey
@@ -309,156 +709,226 @@ final class SupabaseClient: ObservableObject {
      * Actualiza la API Key de Real-Debrid del usuario en la tabla profiles de Supabase y en UserDefaults.
      *
      * @param key Token API de Real-Debrid introducido por el usuario.
-     * @throws URLError si Supabase responde con un código HTTP de error.
+     * @throws Error si Supabase responde con un código HTTP de error.
      */
     func saveRealDebridKey(_ key: String) async throws {
-        guard let uid = userId else { return }
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
         let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let req = try makeRequest(
-            path: "/rest/v1/profiles?id=eq.\(uid)",
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/profiles?id=eq.\(encodeQueryValue(uid))",
             method: "PATCH",
             body: ["real_debrid_key": clean]
         )
-        let (_, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
+        try ensureSuccess(obj, http)
         defaults.set(clean, forKey: Keys.realDebrid)
         self.realDebridKey = clean.isEmpty ? nil : clean
     }
 
     // MARK: - Favoritos
     /**
-     * Obtiene la lista de títulos marcados como favoritos ("Mi Lista") del usuario autenticado.
+     * Obtiene la lista de títulos marcados como favoritos ("Mi Lista") del usuario autenticado desde Supabase.
      *
      * @return Arreglo de MediaItem guardados en favoritos.
-     * @throws Error de red si falla la consulta a Supabase.
+     * @throws Error de red o de servidor si falla la consulta a Supabase.
      */
     func getFavorites() async throws -> [MediaItem] {
         guard let uid = userId else { return [] }
-        let req = try makeRequest(path: "/rest/v1/favorites?user_id=eq.\(uid)&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else { return [] }
-        return arr.map { row in
-            MediaItem(
-                id: row["media_id"] as? String ?? "",
-                title: row["title"] as? String ?? "",
-                type: row["media_type"] as? String ?? "movie",
-                posterUrl: row["poster_url"] as? String,
-                year: row["year"] as? String,
-                rating: row["rating"] as? String
-            )
-        }
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/favorites?user_id=eq.\(encodeQueryValue(uid))&order=added_at.desc&select=*"
+        )
+        try ensureSuccess(obj, http)
+        guard let arr = obj as? [[String: Any]] else { return [] }
+        return parseMediaItems(from: arr)
     }
 
     /**
-     * Añade o actualiza un título en la tabla favorites de Supabase para el usuario actual.
+     * Añade o actualiza un título en la tabla favorites de Supabase evitando duplicados y respetando el esquema real.
      *
      * @param item Película o serie MediaItem a añadir a favoritos.
-     * @throws Error de red si falla el guardado en Supabase.
+     * @throws Error de red o de servidor si falla el guardado en Supabase.
      */
     func addFavorite(_ item: MediaItem) async throws {
-        guard let uid = userId else { return }
-        let body: [String: Any] = [
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let linkVal = canonicalWatchedLink(for: item)
+        let candidates = linkCandidates(for: item.remoteKey, isSeries: item.isSeries)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let payload: [String: Any] = [
             "user_id": uid,
-            "media_id": item.id,
             "title": item.title,
-            "media_type": item.type,
             "poster_url": item.posterUrl ?? "",
-            "year": item.year ?? "",
-            "rating": item.rating ?? ""
+            "rating": item.rating ?? "0.0",
+            "media_type": item.isSeries ? "serie" : "movie",
+            "link": linkVal
         ]
-        let req = try makeRequest(
+
+        // Intentar actualizar si ya existe la fila con cualquier formato de link (favorites no tiene UNIQUE en user_id,link)
+        if !inExpr.isEmpty {
+            let (patchObj, patchHttp) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/favorites?user_id=eq.\(encodeQueryValue(uid))&link=in.(\(inExpr))",
+                method: "PATCH",
+                body: payload,
+                prefer: "return=representation"
+            )
+            if (200..<300).contains(patchHttp.statusCode),
+               let updated = patchObj as? [[String: Any]], !updated.isEmpty {
+                return
+            }
+        }
+
+        let (obj, http) = try await executeAuthenticatedJSON(
             path: "/rest/v1/favorites",
             method: "POST",
-            body: body,
-            prefer: "resolution=merge-duplicates"
+            body: payload
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
     }
 
     /**
-     * Elimina un título de los favoritos del usuario en Supabase.
+     * Elimina un título de los favoritos del usuario en Supabase coincidiendo por cualquier variante de link y opcionalmente por título.
      *
-     * @param mediaId Identificador del título multimedia a eliminar.
-     * @throws Error de red si falla la petición DELETE.
+     * @param mediaId Identificador o link del título multimedia a eliminar.
+     * @param title Título opcional para limpiar registros legados guardados con otra clave.
+     * @throws Error de red o de servidor si falla la petición DELETE.
      */
-    func removeFavorite(mediaId: String) async throws {
-        guard let uid = userId else { return }
-        let req = try makeRequest(
-            path: "/rest/v1/favorites?user_id=eq.\(uid)&media_id=eq.\(mediaId)",
+    func removeFavorite(mediaId: String, title: String? = nil) async throws {
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let uidEnc = encodeQueryValue(uid)
+        let candidates = linkCandidates(for: mediaId)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let filter: String
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let titleQuoted = postgrestQuotedEncoded(title)
+            if !inExpr.isEmpty {
+                filter = "or=(link.in.(\(inExpr)),title.eq.\(titleQuoted))"
+            } else {
+                filter = "title=eq.\(encodeQueryValue(title))"
+            }
+        } else {
+            filter = "link=in.(\(inExpr))"
+        }
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/favorites?user_id=eq.\(uidEnc)&\(filter)",
             method: "DELETE"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
     }
 
     // MARK: - Vistos
     /**
-     * Obtiene la lista de títulos marcados como vistos desde Supabase, usando caché local offline como respaldo.
+     * Obtiene la lista de títulos marcados como vistos desde Supabase (ordenados del más reciente al más antiguo),
+     * usando la caché local de esa cuenta únicamente como respaldo offline si falla la conexión.
      *
      * @return Arreglo de MediaItem vistos por el usuario.
-     * @throws Error de red si falla la ejecución de la petición.
+     * @throws Error de autenticación si no hay sesión válida.
      */
     func getWatched() async throws -> [MediaItem] {
         guard let uid = userId else { return [] }
-        let req = try makeRequest(path: "/rest/v1/watched?user_id=eq.\(uid)&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else {
+        do {
+            let (obj, http) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/watched?user_id=eq.\(encodeQueryValue(uid))&order=created_at.desc&select=*"
+            )
+            try ensureSuccess(obj, http)
+            guard let arr = obj as? [[String: Any]] else { return [] }
+            let items = parseMediaItems(from: arr)
+            saveCachedWatched(items, uid: uid)
+            return items
+        } catch {
+            print("[Supabase] Error cargando vistos remotos, usando caché local: \(error.localizedDescription)")
             return loadCachedWatched(uid: uid)
         }
-        let items = arr.map { row in
-            MediaItem(
-                id: row["media_id"] as? String ?? "",
-                title: row["title"] as? String ?? "",
-                type: row["media_type"] as? String ?? "movie",
-                posterUrl: row["poster_url"] as? String,
-                year: row["year"] as? String,
-                rating: row["rating"] as? String
-            )
-        }
-        saveCachedWatched(items, uid: uid)
-        return items
     }
 
     /**
-     * Registra un título como visto en la tabla watched de Supabase.
+     * Registra o actualiza un título como visto en la tabla watched de Supabase y actualiza la caché local de la cuenta.
      *
      * @param item Película o serie MediaItem a marcar como vista.
-     * @throws Error de red si falla la escritura en Supabase.
+     * @throws Error de red o de servidor si falla la escritura en Supabase.
      */
     func addWatched(_ item: MediaItem) async throws {
-        guard let uid = userId else { return }
-        let body: [String: Any] = [
-            "user_id": uid,
-            "media_id": item.id,
-            "title": item.title,
-            "media_type": item.type,
-            "poster_url": item.posterUrl ?? "",
-            "year": item.year ?? "",
-            "rating": item.rating ?? ""
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let linkVal = canonicalWatchedLink(for: item)
+        let candidates = linkCandidates(for: item.remoteKey, isSeries: item.isSeries)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let normalizedItem = MediaItem(
+            id: item.tmdbId.map(String.init) ?? linkVal,
+            title: item.title,
+            type: item.isSeries ? "serie" : "movie",
+            posterUrl: item.posterUrl,
+            backdropUrl: item.backdropUrl ?? item.posterUrl,
+            year: item.year,
+            rating: item.rating ?? "0.0",
+            info: item.isSeries ? "Serie" : "Película",
+            synopsis: item.synopsis,
+            link: linkVal,
+            platform: item.platform ?? ""
+        )
+
+        let updatePayload: [String: Any] = [
+            "title": normalizedItem.title,
+            "poster_url": normalizedItem.posterUrl ?? "",
+            "rating": normalizedItem.rating ?? "0.0",
+            "media_type": normalizedItem.isSeries ? "serie" : "movie",
+            "platform": normalizedItem.platform ?? ""
         ]
-        let req = try makeRequest(
-            path: "/rest/v1/watched",
+
+        // Actualizar si ya existe bajo formato numérico ("81188") o URI ("tmdb://movie/81188") sin violar UNIQUE(user_id, link)
+        if !inExpr.isEmpty {
+            let (patchObj, patchHttp) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/watched?user_id=eq.\(encodeQueryValue(uid))&link=in.(\(inExpr))",
+                method: "PATCH",
+                body: updatePayload,
+                prefer: "return=representation"
+            )
+            if (200..<300).contains(patchHttp.statusCode),
+               let updated = patchObj as? [[String: Any]], !updated.isEmpty {
+                appendCachedWatched(normalizedItem, uid: uid)
+                return
+            }
+        }
+
+        var insertPayload = updatePayload
+        insertPayload["user_id"] = uid
+        insertPayload["link"] = linkVal
+
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/watched?on_conflict=user_id,link",
             method: "POST",
-            body: body,
+            body: insertPayload,
             prefer: "resolution=merge-duplicates"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
+        appendCachedWatched(normalizedItem, uid: uid)
     }
 
     /**
-     * Quita un título del historial de vistos del usuario en Supabase.
+     * Quita un título del historial de vistos del usuario en Supabase (cubriendo variantes numéricas y `tmdb://`) y de la caché local.
      *
-     * @param mediaId Identificador del contenido a eliminar de vistos.
-     * @throws Error de red si falla la petición DELETE.
+     * @param mediaId Identificador o link del contenido a eliminar de vistos.
+     * @param title Título opcional para garantizar el borrado incluso si la clave difería.
+     * @throws Error de red o de servidor si falla la petición DELETE.
      */
-    func removeWatched(mediaId: String) async throws {
-        guard let uid = userId else { return }
-        let req = try makeRequest(
-            path: "/rest/v1/watched?user_id=eq.\(uid)&media_id=eq.\(mediaId)",
+    func removeWatched(mediaId: String, title: String? = nil) async throws {
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let uidEnc = encodeQueryValue(uid)
+        let candidates = linkCandidates(for: mediaId)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let filter: String
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let titleQuoted = postgrestQuotedEncoded(title)
+            if !inExpr.isEmpty {
+                filter = "or=(link.in.(\(inExpr)),title.eq.\(titleQuoted))"
+            } else {
+                filter = "title=eq.\(encodeQueryValue(title))"
+            }
+        } else {
+            filter = "link=in.(\(inExpr))"
+        }
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/watched?user_id=eq.\(uidEnc)&\(filter)",
             method: "DELETE"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
+        removeCachedWatched(mediaId: mediaId, title: title, uid: uid)
     }
 
     /**
@@ -487,53 +957,90 @@ final class SupabaseClient: ObservableObject {
         }
     }
 
+    /**
+     * Añade un elemento al principio de la caché local de vistos de la cuenta evitando duplicados.
+     *
+     * @param item Elemento MediaItem recién marcado como visto.
+     * @param uid Identificador de usuario propietario de la caché.
+     */
+    private func appendCachedWatched(_ item: MediaItem, uid: String) {
+        var cached = loadCachedWatched(uid: uid)
+        cached.removeAll { $0.matches(item) }
+        cached.insert(item, at: 0)
+        saveCachedWatched(cached, uid: uid)
+    }
+
+    /**
+     * Elimina un título de la caché local de vistos de la cuenta tras borrarlo en Supabase.
+     *
+     * @param mediaId Identificador o link del contenido eliminado.
+     * @param title Título opcional para coincidencia adicional.
+     * @param uid Identificador de usuario propietario de la caché.
+     */
+    private func removeCachedWatched(mediaId: String, title: String?, uid: String) {
+        let candidateSet = Set(linkCandidates(for: mediaId))
+        let targetTmdbId = MediaItem.extractTmdbId(from: mediaId)
+        var cached = loadCachedWatched(uid: uid)
+        cached.removeAll { item in
+            candidateSet.contains(item.id) ||
+            (item.link != nil && candidateSet.contains(item.link!)) ||
+            candidateSet.contains(item.remoteKey) ||
+            (targetTmdbId != nil && item.tmdbId == targetTmdbId) ||
+            (title != nil && !title!.isEmpty && item.title.caseInsensitiveCompare(title!) == .orderedSame)
+        }
+        saveCachedWatched(cached, uid: uid)
+    }
+
     // MARK: - Continuar Viendo
     /**
-     * Obtiene desde Supabase los registros de "Continuar viendo" ordenados por marca temporal descendente.
+     * Obtiene desde Supabase los registros de "Continuar viendo" ligados a la cuenta actual ordenados por marca temporal descendente.
      *
      * @return Arreglo de ContinueWatchingRecord sincronizados en la nube.
-     * @throws Error de red si falla la consulta HTTP.
+     * @throws Error de red o de servidor si falla la consulta HTTP.
      */
     func getContinueWatching() async throws -> [ContinueWatchingRecord] {
         guard let uid = userId else { return [] }
-        let req = try makeRequest(path: "/rest/v1/continue_watching?user_id=eq.\(uid)&order=last_watched_timestamp.desc&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else {
-            throw URLError(.badServerResponse)
-        }
-        return arr.map { row in
-            ContinueWatchingRecord(
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/continue_watching?user_id=eq.\(encodeQueryValue(uid))&order=last_watched_timestamp.desc&select=*"
+        )
+        try ensureSuccess(obj, http)
+        guard let arr = obj as? [[String: Any]] else { return [] }
+        return arr.compactMap { row in
+            guard let mediaId = nonEmptyString(row["media_id"]) else { return nil }
+            let rawType = nonEmptyString(row["media_type"]) ?? "movie"
+            let poster = MediaItem.normalizePosterUrl(nonEmptyString(row["poster_url"])) ?? ""
+            return ContinueWatchingRecord(
                 id: (row["id"] as? NSNumber)?.int64Value ?? 0,
-                mediaId: row["media_id"] as? String ?? "",
-                title: row["title"] as? String ?? "",
-                posterUrl: row["poster_url"] as? String ?? "",
-                videoUrl: row["video_url"] as? String ?? "",
-                mediaType: row["media_type"] as? String ?? "movie",
+                mediaId: mediaId,
+                title: nonEmptyString(row["title"]) ?? "Contenido",
+                posterUrl: poster,
+                videoUrl: nonEmptyString(row["video_url"]) ?? "",
+                mediaType: MediaItem.normalizeMediaType(rawType),
                 currentPositionMs: (row["current_position_ms"] as? NSNumber)?.int64Value ?? 0,
                 durationMs: (row["duration_ms"] as? NSNumber)?.int64Value ?? 0,
-                currentMinute: row["current_minute"] as? Int ?? 0,
-                season: row["season"] as? Int,
-                episode: row["episode"] as? Int,
+                currentMinute: (row["current_minute"] as? NSNumber)?.intValue ?? 0,
+                season: (row["season"] as? NSNumber)?.intValue,
+                episode: (row["episode"] as? NSNumber)?.intValue,
                 lastWatchedTimestamp: (row["last_watched_timestamp"] as? NSNumber)?.int64Value ?? 0
             )
         }
     }
 
     /**
-     * Inserta o actualiza el progreso de visualización en la tabla continue_watching de Supabase.
+     * Inserta o actualiza el progreso de visualización en la tabla continue_watching de Supabase para la cuenta actual.
      *
      * @param record Registro ContinueWatchingRecord con posición, duración y timestamp actualizados.
-     * @throws Error de red si falla el upsert en Supabase.
+     * @throws Error de red o de servidor si falla el upsert en Supabase.
      */
     func saveContinueWatching(_ record: ContinueWatchingRecord) async throws {
-        guard let uid = userId else { return }
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
         var body: [String: Any] = [
             "user_id": uid,
             "media_id": record.mediaId,
             "title": record.title,
             "poster_url": record.posterUrl,
             "video_url": record.videoUrl,
-            "media_type": record.mediaType,
+            "media_type": MediaItem.normalizeMediaType(record.mediaType),
             "current_position_ms": record.currentPositionMs,
             "duration_ms": record.durationMs,
             "current_minute": record.currentMinute,
@@ -542,51 +1049,95 @@ final class SupabaseClient: ObservableObject {
         if let season = record.season { body["season"] = season }
         if let episode = record.episode { body["episode"] = episode }
 
-        let req = try makeRequest(
+        let (obj, http) = try await executeAuthenticatedJSON(
             path: "/rest/v1/continue_watching?on_conflict=user_id,media_id",
             method: "POST",
             body: body,
             prefer: "resolution=merge-duplicates"
         )
-        _ = try await executeJSON(req)
+
+        if (200..<300).contains(http.statusCode) {
+            return
+        }
+
+        // Respaldo seguro por si cambia la restricción ON CONFLICT en PostgreSQL
+        let (patchObj, patchHttp) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/continue_watching?user_id=eq.\(encodeQueryValue(uid))&media_id=eq.\(encodeQueryValue(record.mediaId))",
+            method: "PATCH",
+            body: body,
+            prefer: "return=representation"
+        )
+        if (200..<300).contains(patchHttp.statusCode),
+           let updated = patchObj as? [[String: Any]], !updated.isEmpty {
+            return
+        }
+
+        let (postObj, postHttp) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/continue_watching",
+            method: "POST",
+            body: body
+        )
+        try ensureSuccess(postObj, postHttp)
     }
 
     /**
      * Elimina un registro de la tabla continue_watching de Supabase para el usuario actual.
      *
      * @param mediaId Identificador del contenido multimedia a retirar.
-     * @throws Error de red si falla la petición DELETE.
+     * @throws Error de red o de servidor si falla la petición DELETE.
      */
     func removeContinueWatching(mediaId: String) async throws {
-        guard let uid = userId else { return }
-        let req = try makeRequest(
-            path: "/rest/v1/continue_watching?user_id=eq.\(uid)&media_id=eq.\(mediaId)",
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let candidates = linkCandidates(for: mediaId)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let filter = inExpr.isEmpty ? "media_id=eq.\(encodeQueryValue(mediaId))" : "media_id=in.(\(inExpr))"
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/continue_watching?user_id=eq.\(encodeQueryValue(uid))&\(filter)",
             method: "DELETE"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
     }
 
     // MARK: - Listas de Usuario
     /**
-     * Recupera todas las listas personalizadas creadas por el usuario autenticado en Supabase.
+     * Recupera todas las listas personalizadas creadas por el usuario autenticado en Supabase con el conteo de elementos.
      *
      * @return Arreglo de UserListRecord pertenecientes al usuario.
-     * @throws Error de red si falla la consulta HTTP.
+     * @throws Error de red o de servidor si falla la consulta HTTP.
      */
     func getUserLists() async throws -> [UserListRecord] {
         guard let uid = userId else { return [] }
-        let req = try makeRequest(path: "/rest/v1/user_lists?user_id=eq.\(uid)&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else { return [] }
+        let uidEnc = encodeQueryValue(uid)
+        let (objCount, httpCount) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/user_lists?user_id=eq.\(uidEnc)&order=created_at.desc&select=*,list_items(count)"
+        )
+        let arr: [[String: Any]]
+        if (200..<300).contains(httpCount.statusCode), let parsed = objCount as? [[String: Any]] {
+            arr = parsed
+        } else {
+            let (obj, http) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/user_lists?user_id=eq.\(uidEnc)&order=created_at.desc&select=*"
+            )
+            try ensureSuccess(obj, http)
+            guard let parsed = obj as? [[String: Any]] else { return [] }
+            arr = parsed
+        }
+
         return arr.map { row in
-            UserListRecord(
-                id: row["id"] as? String ?? UUID().uuidString,
-                userId: row["user_id"] as? String ?? uid,
-                name: row["name"] as? String ?? "Lista",
+            var countVal = (row["item_count"] as? NSNumber)?.intValue ?? 0
+            if let listItemsCount = row["list_items"] as? [[String: Any]],
+               let first = listItemsCount.first,
+               let c = (first["count"] as? NSNumber)?.intValue {
+                countVal = c
+            }
+            return UserListRecord(
+                id: nonEmptyString(row["id"]) ?? UUID().uuidString,
+                userId: nonEmptyString(row["user_id"]) ?? uid,
+                name: nonEmptyString(row["name"]) ?? "Lista",
                 description: row["description"] as? String ?? "",
                 isPublic: row["is_public"] as? Bool ?? true,
                 shareCode: row["share_code"] as? String ?? "",
-                itemCount: row["item_count"] as? Int ?? 0
+                itemCount: countVal
             )
         }
     }
@@ -597,48 +1148,54 @@ final class SupabaseClient: ObservableObject {
      * @param name Nombre visible de la nueva lista.
      * @param description Descripción breve de la lista.
      * @return Registro UserListRecord creado con su id y shareCode.
-     * @throws URLError(.userAuthenticationRequired) si no hay sesión iniciada o error de red.
+     * @throws URLError(.userAuthenticationRequired) si no hay sesión iniciada o error de red/servidor.
      */
     func createUserList(name: String, description: String) async throws -> UserListRecord {
         guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
-        let shareCode = "LST-\(String(UUID().uuidString.prefix(6)).uppercased())"
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shareCode = "LST-\(String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(6)).uppercased())"
         let body: [String: Any] = [
             "user_id": uid,
-            "name": name,
-            "description": description,
+            "name": cleanName,
+            "description": cleanDesc,
             "is_public": true,
             "share_code": shareCode
         ]
-        let req = try makeRequest(
+        let (obj, http) = try await executeAuthenticatedJSON(
             path: "/rest/v1/user_lists",
             method: "POST",
             body: body,
             prefer: "return=representation"
         )
-        let (obj, _) = try await executeJSON(req)
+        try ensureSuccess(obj, http)
         if let arr = obj as? [[String: Any]], let row = arr.first {
             return UserListRecord(
-                id: row["id"] as? String ?? UUID().uuidString,
+                id: nonEmptyString(row["id"]) ?? UUID().uuidString,
                 userId: uid,
-                name: row["name"] as? String ?? name,
-                description: row["description"] as? String ?? description,
+                name: nonEmptyString(row["name"]) ?? cleanName,
+                description: row["description"] as? String ?? cleanDesc,
                 isPublic: row["is_public"] as? Bool ?? true,
                 shareCode: row["share_code"] as? String ?? shareCode,
                 itemCount: 0
             )
         }
-        return UserListRecord(id: UUID().uuidString, userId: uid, name: name, description: description, isPublic: true, shareCode: shareCode)
+        return UserListRecord(id: UUID().uuidString, userId: uid, name: cleanName, description: cleanDesc, isPublic: true, shareCode: shareCode)
     }
 
     /**
-     * Elimina permanentemente una lista personalizada del usuario en Supabase.
+     * Elimina permanentemente una lista personalizada del usuario actual en Supabase.
      *
      * @param listId Identificador único de la lista a borrar.
-     * @throws Error de red si falla la petición DELETE.
+     * @throws Error de red o de servidor si falla la petición DELETE.
      */
     func deleteUserList(listId: String) async throws {
-        let req = try makeRequest(path: "/rest/v1/user_lists?id=eq.\(listId)", method: "DELETE")
-        _ = try await executeJSON(req)
+        guard let uid = userId else { throw URLError(.userAuthenticationRequired) }
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/user_lists?id=eq.\(encodeQueryValue(listId))&user_id=eq.\(encodeQueryValue(uid))",
+            method: "DELETE"
+        )
+        try ensureSuccess(obj, http)
     }
 
     /**
@@ -646,67 +1203,89 @@ final class SupabaseClient: ObservableObject {
      *
      * @param listId Identificador de la lista en Supabase.
      * @return Arreglo de MediaItem incluidos en dicha lista.
-     * @throws Error de red si falla la consulta HTTP.
+     * @throws Error de red o de servidor si falla la consulta HTTP.
      */
     func getListItems(listId: String) async throws -> [MediaItem] {
-        let req = try makeRequest(path: "/rest/v1/list_items?list_id=eq.\(listId)&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else { return [] }
-        return arr.map { row in
-            MediaItem(
-                id: row["media_id"] as? String ?? "",
-                title: row["title"] as? String ?? "",
-                type: row["media_type"] as? String ?? "movie",
-                posterUrl: row["poster_url"] as? String,
-                year: row["year"] as? String,
-                rating: row["rating"] as? String
-            )
+        let path = "/rest/v1/list_items?list_id=eq.\(encodeQueryValue(listId))&order=added_at.desc&select=*"
+        let (obj, http): (Any, HTTPURLResponse)
+        if isLoggedIn {
+            (obj, http) = try await executeAuthenticatedJSON(path: path)
+        } else {
+            let req = try makeRequest(path: path, useUserToken: false)
+            (obj, http) = try await executeJSON(req)
         }
+        try ensureSuccess(obj, http)
+        guard let arr = obj as? [[String: Any]] else { return [] }
+        return parseMediaItems(from: arr)
     }
 
     /**
-     * Añade una película o serie a una lista personalizada en la tabla list_items de Supabase.
+     * Añade o actualiza una película o serie en una lista personalizada dentro de la tabla list_items de Supabase.
      *
      * @param listId Identificador de la lista destino.
      * @param item Elemento MediaItem a insertar en la lista.
-     * @throws Error de red si falla el guardado en Supabase.
+     * @throws Error de red o de servidor si falla el guardado en Supabase.
      */
     func addMediaToList(listId: String, item: MediaItem) async throws {
-        let body: [String: Any] = [
+        let mediaIdVal = item.tmdbId.map(String.init) ?? item.remoteKey
+        let candidates = linkCandidates(for: item.remoteKey, isSeries: item.isSeries)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let payload: [String: Any] = [
             "list_id": listId,
-            "media_id": item.id,
+            "media_id": mediaIdVal,
             "title": item.title,
-            "media_type": item.type,
+            "media_type": item.isSeries ? "serie" : "movie",
             "poster_url": item.posterUrl ?? "",
-            "year": item.year ?? "",
-            "rating": item.rating ?? ""
+            "rating": item.rating ?? "0.0"
         ]
-        let req = try makeRequest(
-            path: "/rest/v1/list_items",
+
+        if !inExpr.isEmpty {
+            let (patchObj, patchHttp) = try await executeAuthenticatedJSON(
+                path: "/rest/v1/list_items?list_id=eq.\(encodeQueryValue(listId))&media_id=in.(\(inExpr))",
+                method: "PATCH",
+                body: [
+                    "title": item.title,
+                    "media_type": item.isSeries ? "serie" : "movie",
+                    "poster_url": item.posterUrl ?? "",
+                    "rating": item.rating ?? "0.0"
+                ],
+                prefer: "return=representation"
+            )
+            if (200..<300).contains(patchHttp.statusCode),
+               let updated = patchObj as? [[String: Any]], !updated.isEmpty {
+                return
+            }
+        }
+
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/list_items?on_conflict=list_id,media_id",
             method: "POST",
-            body: body,
+            body: payload,
             prefer: "resolution=merge-duplicates"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
     }
 
     /**
-     * Elimina un título concreto de una lista personalizada en Supabase.
+     * Elimina un título concreto de una lista personalizada en Supabase cubriendo variantes de media_id.
      *
      * @param listId Identificador de la lista origen.
      * @param mediaId Identificador del título multimedia a quitar.
-     * @throws Error de red si falla la petición DELETE.
+     * @throws Error de red o de servidor si falla la petición DELETE.
      */
     func removeMediaFromList(listId: String, mediaId: String) async throws {
-        let req = try makeRequest(
-            path: "/rest/v1/list_items?list_id=eq.\(listId)&media_id=eq.\(mediaId)",
+        let candidates = linkCandidates(for: mediaId)
+        let inExpr = candidates.map { postgrestQuotedEncoded($0) }.joined(separator: ",")
+        let filter = inExpr.isEmpty ? "media_id=eq.\(encodeQueryValue(mediaId))" : "media_id=in.(\(inExpr))"
+        let (obj, http) = try await executeAuthenticatedJSON(
+            path: "/rest/v1/list_items?list_id=eq.\(encodeQueryValue(listId))&\(filter)",
             method: "DELETE"
         )
-        _ = try await executeJSON(req)
+        try ensureSuccess(obj, http)
     }
 
     /**
-     * Busca una lista pública compartida por otro usuario mediante su código compartible (share_code).
+     * Busca una lista pública compartida por otro usuario mediante su código compartible (share_code) o ID.
      *
      * @param codeOrId Código compartible introducido por el usuario (por ejemplo, "LST-1A2B3C").
      * @return Registro UserListRecord encontrado, o nil si no existe ninguna coincidencia.
@@ -714,19 +1293,31 @@ final class SupabaseClient: ObservableObject {
      */
     func getSharedList(codeOrId: String) async throws -> UserListRecord? {
         let clean = codeOrId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let req = try makeRequest(path: "/rest/v1/user_lists?share_code=eq.\(clean)&select=*")
-        let (obj, http) = try await executeJSON(req)
-        guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]], let row = arr.first else {
+        guard !clean.isEmpty else { return nil }
+        let filter = clean.uppercased().hasPrefix("LST-")
+            ? "share_code=eq.\(encodeQueryValue(clean.uppercased()))"
+            : "id=eq.\(encodeQueryValue(clean))"
+        let path = "/rest/v1/user_lists?\(filter)&select=*"
+        let (obj, http): (Any, HTTPURLResponse)
+        if isLoggedIn {
+            (obj, http) = try await executeAuthenticatedJSON(path: path)
+        } else {
+            let req = try makeRequest(path: path, useUserToken: false)
+            (obj, http) = try await executeJSON(req)
+        }
+        guard (200..<300).contains(http.statusCode),
+              let arr = obj as? [[String: Any]],
+              let row = arr.first else {
             return nil
         }
         return UserListRecord(
-            id: row["id"] as? String ?? "",
-            userId: row["user_id"] as? String ?? "",
-            name: row["name"] as? String ?? "Lista",
+            id: nonEmptyString(row["id"]) ?? "",
+            userId: nonEmptyString(row["user_id"]) ?? "",
+            name: nonEmptyString(row["name"]) ?? "Lista",
             description: row["description"] as? String ?? "",
             isPublic: row["is_public"] as? Bool ?? true,
             shareCode: row["share_code"] as? String ?? clean,
-            itemCount: row["item_count"] as? Int ?? 0
+            itemCount: (row["item_count"] as? NSNumber)?.intValue ?? 0
         )
     }
 
@@ -751,7 +1342,7 @@ final class SupabaseClient: ObservableObject {
     ) async throws -> [CustomStreamRecord] {
         var filters: [String] = ["active=eq.true"]
         if let imdbId, !imdbId.isEmpty {
-            filters.append("imdb_id=eq.\(imdbId)")
+            filters.append("imdb_id=eq.\(encodeQueryValue(imdbId))")
         } else if let tmdbId {
             filters.append("tmdb_id=eq.\(tmdbId)")
         } else {
@@ -761,60 +1352,28 @@ final class SupabaseClient: ObservableObject {
         if let episode { filters.append("episode=eq.\(episode)") }
 
         let query = filters.joined(separator: "&")
-        let req = try makeRequest(path: "/rest/v1/custom_streams?\(query)&select=*")
+        let req = try makeRequest(
+            path: "/rest/v1/custom_streams?\(query)&select=*",
+            useUserToken: false
+        )
         let (obj, http) = try await executeJSON(req)
         guard (200..<300).contains(http.statusCode), let arr = obj as? [[String: Any]] else { return [] }
         return arr.compactMap { row in
-            guard let streamUrl = row["stream_url"] as? String, !streamUrl.isEmpty else { return nil }
+            guard let url = row["stream_url"] as? String, !url.isEmpty else { return nil }
             return CustomStreamRecord(
                 id: (row["id"] as? NSNumber)?.int64Value ?? 0,
-                imdbId: row["imdb_id"] as? String ?? "",
-                tmdbId: row["tmdb_id"] as? Int,
+                imdbId: row["imdb_id"] as? String ?? (imdbId ?? ""),
+                tmdbId: (row["tmdb_id"] as? NSNumber)?.intValue,
                 mediaType: row["media_type"] as? String ?? mediaType,
-                season: row["season"] as? Int,
-                episode: row["episode"] as? Int,
-                title: row["title"] as? String ?? "",
-                streamUrl: streamUrl,
-                serverName: row["server_name"] as? String ?? "Servidor Propio",
-                quality: row["quality"] as? String ?? "HD",
-                language: row["language"] as? String ?? "Español",
+                season: (row["season"] as? NSNumber)?.intValue,
+                episode: (row["episode"] as? NSNumber)?.intValue,
+                title: row["title"] as? String ?? "Servidor Propio",
+                streamUrl: url,
+                serverName: row["server_name"] as? String ?? "StreamPlay",
+                quality: row["quality"] as? String ?? "1080p",
+                language: row["language"] as? String ?? "Castellano",
                 active: row["active"] as? Bool ?? true
             )
         }
-    }
-
-    /**
-     * Busca automáticamente un stream privado para el siguiente episodio (misma temporada +1 o inicio de siguiente temporada).
-     *
-     * @param imdbId Identificador IMDb opcional de la serie.
-     * @param tmdbId Identificador TMDB opcional de la serie.
-     * @param currentSeason Temporada actual en reproducción.
-     * @param currentEpisode Episodio actual en reproducción.
-     * @return Primer CustomStreamRecord disponible para el siguiente episodio, o nil si no existe.
-     * @throws Error de red si falla la consulta a Supabase.
-     */
-    func getNextEpisodeCustomStream(
-        imdbId: String?,
-        tmdbId: Int?,
-        currentSeason: Int,
-        currentEpisode: Int
-    ) async throws -> CustomStreamRecord? {
-        let sameSeason = try await getCustomStreams(
-            imdbId: imdbId,
-            tmdbId: tmdbId,
-            mediaType: "serie",
-            season: currentSeason,
-            episode: currentEpisode + 1
-        )
-        if let first = sameSeason.first { return first }
-
-        let nextSeason = try await getCustomStreams(
-            imdbId: imdbId,
-            tmdbId: tmdbId,
-            mediaType: "serie",
-            season: currentSeason + 1,
-            episode: 1
-        )
-        return nextSeason.first
     }
 }

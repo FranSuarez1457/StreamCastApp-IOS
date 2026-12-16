@@ -461,7 +461,7 @@ final class TmdbClient {
         }
 
         var seen = Set<String>()
-        return collected.filter { seen.insert($0.id).inserted }
+        return collected.filter { seen.insert($0.uniqueIdentityKey).inserted }
     }
 
     // MARK: - Detalles de Película y Serie
@@ -610,6 +610,34 @@ final class TmdbClient {
         return (imdb?.isEmpty == false) ? imdb : nil
     }
 
+    /**
+     * Busca en TMDB la coincidencia exacta por título y tipo (película o serie) como respaldo para filas legadas sin ID numérico.
+     *
+     * @param title Título del contenido a localizar.
+     * @param isSeries Indica si debe buscarse en series (/search/tv) o películas (/search/movie).
+     * @return MediaItem resuelto desde TMDB, o nil si no se encuentra coincidencia.
+     */
+    func resolveItemByTitle(title: String, isSeries: Bool) async -> MediaItem? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return nil }
+        let endpoint = isSeries ? "/search/tv" : "/search/movie"
+        guard let json = try? await fetchJSON(
+            path: endpoint,
+            queryItems: [
+                URLQueryItem(name: "query", value: cleanTitle),
+                URLQueryItem(name: "language", value: "es-ES"),
+                URLQueryItem(name: "page", value: "1")
+            ]
+        ) else {
+            return nil
+        }
+        let candidates = parseMediaList(json, forcedType: isSeries ? "serie" : "movie")
+        if let exact = candidates.first(where: { $0.title.caseInsensitiveCompare(cleanTitle) == .orderedSame }) {
+            return exact
+        }
+        return candidates.first
+    }
+
     // MARK: - Parseo
     /**
      * Transforma el arreglo "results" de una respuesta JSON de TMDB en una lista de MediaItem válidos.
@@ -660,7 +688,8 @@ final class TmdbClient {
             year: year.isEmpty ? nil : year,
             rating: rating,
             info: genreNames.isEmpty ? nil : genreNames,
-            synopsis: overview
+            synopsis: overview,
+            link: "\(rawId)"
         )
     }
 }

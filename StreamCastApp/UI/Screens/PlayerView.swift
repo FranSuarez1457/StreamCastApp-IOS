@@ -6,6 +6,7 @@ struct PlayerView: View {
     let payload: PlayerLaunchPayload
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = VLCPlayerViewModel()
     @ObservedObject private var castManager = CastManager.shared
 
@@ -87,6 +88,28 @@ struct PlayerView: View {
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                .allowsHitTesting(false)
+            }
+
+            // Feedback breve de reanudación desde el minuto guardado
+            if let resumeText = controller.resumeBannerText {
+                VStack {
+                    HStack(spacing: 8) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(Color.primaryAccentBright)
+                        Text(resumeText)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 9)
+                    .background(Color.black.opacity(0.78))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.primaryAccentBright.opacity(0.55), lineWidth: 1))
+                    .padding(.top, 64)
+                    Spacer()
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
                 .allowsHitTesting(false)
             }
 
@@ -270,6 +293,11 @@ struct PlayerView: View {
         .onChange(of: castManager.activeCastDevice) { newDevice in
             controller.switchRenderer(to: newDevice?.rendererItem)
         }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background || phase == .inactive {
+                Task { await controller.saveProgress(payload: payload) }
+            }
+        }
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
             castManager.startDiscovery()
@@ -427,13 +455,20 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     @Published var totalSeconds: Double = 0
     @Published var audioTracks: [PlayerTrackOption] = []
     @Published var subtitleTracks: [PlayerTrackOption] = []
+    @Published var resumeBannerText: String? = nil
 
+    private var activePayload: PlayerLaunchPayload? = nil
     private var candidateUrls: [String] = []
     private var currentUrlIndex = 0
     private var pendingSeekMs: Int64 = 0
+    private var hasAppliedInitialSeek = true
+    private var seekRetryCount = 0
+    private var lastSeekAttemptDate: Date? = nil
+    private var lastAutoSaveDate: Date = .distantPast
     private var currentRenderer: VLCRendererItem? = nil
 
     private var syncTimer: Timer? = nil
+    private var resumeBannerTask: Task<Void, Never>? = nil
     private var hasStartedPlayback = false
     private var lastObservedTimeMs: Int32 = -1
     private var stallTicks = 0
@@ -453,13 +488,23 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
      * @param renderer Dispositivo VLCRendererItem opcional si ya hay un Chromecast conectado.
      */
     func start(payload: PlayerLaunchPayload, renderer: VLCRendererItem? = nil) {
+        activePayload = payload
         candidateUrls = [payload.videoUrl] + payload.alternativeUrls
         currentUrlIndex = 0
-        pendingSeekMs = payload.startPositionMs
+        pendingSeekMs = payload.startPositionMs > 4_000 ? payload.startPositionMs : 0
+        hasAppliedInitialSeek = (pendingSeekMs == 0)
+        seekRetryCount = 0
+        lastSeekAttemptDate = nil
+        lastAutoSaveDate = Date()
         currentRenderer = renderer
         hasStartedPlayback = false
         lastObservedTimeMs = -1
         stallTicks = 0
+
+        if pendingSeekMs > 4_000 {
+            currentSeconds = Double(pendingSeekMs) / 1000.0
+            showResumeBanner(forMs: pendingSeekMs)
+        }
 
         startSyncTimer()
         loadCurrentUrl()
@@ -473,7 +518,10 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     func switchRenderer(to renderer: VLCRendererItem?) {
         let resumeMs = Int64(max(0, currentSeconds) * 1000)
         currentRenderer = renderer
-        pendingSeekMs = resumeMs
+        pendingSeekMs = resumeMs > 4_000 ? resumeMs : 0
+        hasAppliedInitialSeek = (pendingSeekMs == 0)
+        seekRetryCount = 0
+        lastSeekAttemptDate = nil
         hasStartedPlayback = false
         lastObservedTimeMs = -1
         stallTicks = 0
@@ -484,7 +532,7 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     }
 
     /**
-     * Carga y reproduce la URL correspondiente al índice actual de candidateUrls con opciones de caché de red y Chromecast.
+     * Carga y reproduce la URL correspondiente al índice actual de candidateUrls con opciones de caché de red, `:start-time` y Chromecast.
      */
     private func loadCurrentUrl() {
         guard currentUrlIndex < candidateUrls.count,
@@ -500,11 +548,35 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
         mediaPlayer.setRendererItem(currentRenderer)
         let media = VLCMedia(url: url)
         media.addOption("--network-caching=1500")
+        if pendingSeekMs > 4_000 {
+            let startSec = Int(pendingSeekMs / 1000)
+            media.addOption(":start-time=\(startSec)")
+        }
         if currentRenderer != nil {
             media.addOption("--sout-chromecast-conversion-quality=2")
         }
         mediaPlayer.media = media
         mediaPlayer.play()
+    }
+
+    /**
+     * Muestra un aviso visual temporal indicando el minuto exacto desde el que se está reanudando la reproducción.
+     *
+     * @param ms Posición objetivo de reanudación en milisegundos.
+     */
+    private func showResumeBanner(forMs ms: Int64) {
+        let totalSec = Int(ms / 1000)
+        let h = totalSec / 3600
+        let m = (totalSec % 3600) / 60
+        let s = totalSec % 60
+        let formatted = h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+        resumeBannerText = "Reanudando en \(formatted)"
+        resumeBannerTask?.cancel()
+        resumeBannerTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.resumeBannerText = nil
+        }
     }
 
     /**
@@ -520,7 +592,7 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     }
 
     /**
-     * Consulta el estado real de VLCMediaPlayer para actualizar progreso, duración (con respaldo HLS) y ocultar el indicador de carga.
+     * Consulta el estado real de VLCMediaPlayer para actualizar progreso, duración (con respaldo HLS), verificar reanudación y guardar progreso periódico.
      */
     private func pollPlaybackState() {
         let playingNow = mediaPlayer.isPlaying
@@ -531,10 +603,6 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
         let curMs = mediaPlayer.time.intValue
         let lengthMs = mediaPlayer.media?.length.intValue ?? 0
         let remainingMs = abs(mediaPlayer.remainingTime?.intValue ?? 0)
-
-        if curMs >= 0 {
-            currentSeconds = Double(curMs) / 1000.0
-        }
 
         let bestDurationMs: Int32
         if lengthMs > 0 {
@@ -547,8 +615,17 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
 
         if bestDurationMs > 0 {
             totalSeconds = Double(bestDurationMs) / 1000.0
-            applyPendingSeekIfNeeded(totalDurationMs: bestDurationMs)
         }
+
+        // Solo sobrescribir currentSeconds con 0..N segundos si no estamos esperando a que se aplique el salto inicial
+        if curMs >= 0 {
+            let waitingForInitialJump = !hasAppliedInitialSeek && pendingSeekMs > 4_000 && Int64(curMs) < pendingSeekMs - 15_000
+            if !waitingForInitialJump {
+                currentSeconds = Double(curMs) / 1000.0
+            }
+        }
+
+        applyPendingSeekIfNeeded(currentTimeMs: curMs, totalDurationMs: bestDurationMs)
 
         // Gestión inteligente de buffering: nunca se queda atascado si el vídeo avanza
         if playingNow {
@@ -571,6 +648,18 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
                     isBuffering = false
                 }
             }
+
+            // Guardado periódico automático cada 15 segundos durante reproducción activa
+            if hasAppliedInitialSeek,
+               let payload = activePayload,
+               totalSeconds > 10,
+               currentSeconds > 5,
+               Date().timeIntervalSince(lastAutoSaveDate) >= 15 {
+                lastAutoSaveDate = Date()
+                Task { [weak self] in
+                    await self?.saveProgress(payload: payload, refreshHome: false)
+                }
+            }
         } else if mediaPlayer.state == .paused || mediaPlayer.state == .stopped || mediaPlayer.state == .ended {
             if isBuffering {
                 isBuffering = false
@@ -579,15 +668,54 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     }
 
     /**
-     * Aplica un salto inicial pendiente (reanudación o cambio de Chromecast) en cuanto se conoce la duración total del vídeo.
+     * Aplica y verifica el salto inicial pendiente (reanudación de "Continuar viendo" o cambio de Chromecast),
+     * reintentando hasta que VLCKit confirme realmente el avance a la posición objetivo.
      *
-     * @param totalDurationMs Duración total del vídeo en milisegundos.
+     * @param currentTimeMs Tiempo actual reportado por VLCMediaPlayer en milisegundos.
+     * @param totalDurationMs Duración total conocida del vídeo en milisegundos.
      */
-    private func applyPendingSeekIfNeeded(totalDurationMs: Int32) {
-        guard pendingSeekMs > 5000, totalDurationMs > 0, mediaPlayer.isPlaying else { return }
-        let ratio = Float(pendingSeekMs) / Float(totalDurationMs)
-        mediaPlayer.position = min(0.99, max(0.0, ratio))
-        pendingSeekMs = 0
+    private func applyPendingSeekIfNeeded(currentTimeMs: Int32, totalDurationMs: Int32) {
+        guard !hasAppliedInitialSeek, pendingSeekMs > 4_000, mediaPlayer.isPlaying else { return }
+
+        let safeTargetMs: Int64
+        if totalDurationMs > 15_000 {
+            safeTargetMs = min(pendingSeekMs, Int64(totalDurationMs) - 10_000)
+        } else {
+            safeTargetMs = pendingSeekMs
+        }
+
+        // Si ya aterrizó cerca de la posición objetivo (vía `:start-time` o un salto previo), damos la reanudación por completada
+        if currentTimeMs > 0 && Int64(currentTimeMs) >= safeTargetMs - 15_000 {
+            hasAppliedInitialSeek = true
+            pendingSeekMs = 0
+            return
+        }
+
+        // Esperar a que el stream empiece a decodificar o reporte duración y capacidad de seek
+        let readyToSeek = (hasStartedPlayback || currentTimeMs > 0 || totalDurationMs > 10_000) && (mediaPlayer.isSeekable || totalDurationMs > 0)
+        guard readyToSeek else { return }
+
+        // Espaciar reintentos 1,2 s para dar tiempo al demuxer/buffer de red a posicionarse
+        if let lastAttempt = lastSeekAttemptDate, Date().timeIntervalSince(lastAttempt) < 1.2 {
+            return
+        }
+
+        if seekRetryCount >= 6 {
+            hasAppliedInitialSeek = true
+            pendingSeekMs = 0
+            return
+        }
+
+        seekRetryCount += 1
+        lastSeekAttemptDate = Date()
+
+        let clampedInt32 = Int32(min(safeTargetMs, Int64(Int32.max)))
+        mediaPlayer.time = VLCTime(int: clampedInt32)
+        if totalDurationMs > 0 {
+            let ratio = Float(safeTargetMs) / Float(totalDurationMs)
+            mediaPlayer.position = min(0.99, max(0.0, ratio))
+        }
+        currentSeconds = Double(safeTargetMs) / 1000.0
     }
 
     /**
@@ -621,6 +749,9 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
      * @param seconds Segundo objetivo al que se desea saltar.
      */
     func seekTo(seconds: Double) {
+        // Si el usuario mueve manualmente la barra o hace doble toque, cancelamos el salto inicial automático
+        hasAppliedInitialSeek = true
+        pendingSeekMs = 0
         let clampedMs = Int32(max(0, seconds) * 1000.0)
         if totalSeconds > 0 {
             let position = Float(seconds / totalSeconds)
@@ -677,9 +808,14 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
      * Persiste el progreso actual en local y Supabase, y marca automáticamente el título como visto si alcanza o supera el 90%.
      *
      * @param payload Metadatos del contenido en reproducción necesarios para guardar el historial.
+     * @param refreshHome Si es true refresca la fila "Continuar viendo" de Inicio al finalizar el guardado.
      */
-    func saveProgress(payload: PlayerLaunchPayload) async {
+    func saveProgress(payload: PlayerLaunchPayload, refreshHome: Bool = true) async {
         guard totalSeconds > 0 else { return }
+        // Evitar sobrescribir un minuto guardado con 00:00 si el usuario cierra antes de completarse el salto inicial
+        if !hasAppliedInitialSeek && pendingSeekMs > 4_000 && currentSeconds < 15 {
+            return
+        }
         let posMs = Int64(currentSeconds * 1000)
         let durMs = Int64(totalSeconds * 1000)
 
@@ -695,15 +831,20 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
             episode: payload.episodeNumber
         )
 
-        if currentSeconds / totalSeconds >= 0.90 {
-            await MediaRepository.shared.markAsWatched(
+        if currentSeconds / totalSeconds >= 0.92 {
+            let watchedTitle = payload.seriesTitle ?? payload.title
+            try? await MediaRepository.shared.markAsWatched(
                 item: MediaItem(
                     id: payload.mediaId,
-                    title: payload.title,
+                    title: watchedTitle,
                     type: payload.mediaType,
-                    posterUrl: payload.posterUrl
+                    posterUrl: payload.posterUrl,
+                    link: payload.mediaId
                 )
             )
+        }
+        if refreshHome {
+            await HomeState.shared.refreshContinueWatching()
         }
     }
 
@@ -713,6 +854,8 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
     func cleanup() {
         syncTimer?.invalidate()
         syncTimer = nil
+        resumeBannerTask?.cancel()
+        resumeBannerTask = nil
         mediaPlayer.stop()
         mediaPlayer.setRendererItem(nil)
         mediaPlayer.delegate = nil
@@ -736,7 +879,7 @@ extension VLCPlayerViewModel: VLCMediaPlayerDelegate {
                 self.stallTicks = 0
                 if let lengthMs = self.mediaPlayer.media?.length.intValue, lengthMs > 0 {
                     self.totalSeconds = Double(lengthMs) / 1000.0
-                    self.applyPendingSeekIfNeeded(totalDurationMs: lengthMs)
+                    self.applyPendingSeekIfNeeded(currentTimeMs: self.mediaPlayer.time.intValue, totalDurationMs: lengthMs)
                 }
             case .paused:
                 self.isPlaying = false
@@ -779,7 +922,10 @@ extension VLCPlayerViewModel: VLCMediaPlayerDelegate {
             let remainingMs = abs(self.mediaPlayer.remainingTime?.intValue ?? 0)
 
             if curMs >= 0 {
-                self.currentSeconds = Double(curMs) / 1000.0
+                let waitingForInitialJump = !self.hasAppliedInitialSeek && self.pendingSeekMs > 4_000 && Int64(curMs) < self.pendingSeekMs - 15_000
+                if !waitingForInitialJump {
+                    self.currentSeconds = Double(curMs) / 1000.0
+                }
                 if curMs > 0 {
                     self.hasStartedPlayback = true
                     self.isPlaying = self.mediaPlayer.isPlaying
@@ -788,11 +934,11 @@ extension VLCPlayerViewModel: VLCMediaPlayerDelegate {
                     self.stallTicks = 0
                 }
             }
-            if lengthMs > 0 {
-                self.totalSeconds = Double(lengthMs) / 1000.0
-            } else if curMs > 0 && remainingMs > 0 {
-                self.totalSeconds = Double(curMs + remainingMs) / 1000.0
+            let effectiveDurMs: Int32 = lengthMs > 0 ? lengthMs : (curMs > 0 && remainingMs > 0 ? curMs + remainingMs : 0)
+            if effectiveDurMs > 0 {
+                self.totalSeconds = Double(effectiveDurMs) / 1000.0
             }
+            self.applyPendingSeekIfNeeded(currentTimeMs: curMs, totalDurationMs: effectiveDurMs)
         }
     }
 }

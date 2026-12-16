@@ -152,12 +152,12 @@ struct SearchView: View {
                     .zIndex(2)
 
                     LazyVGrid(columns: columns, spacing: 16) {
-                        ForEach(state.filteredResults) { item in
+                        ForEach(state.filteredResults, id: \.uniqueIdentityKey) { item in
                             MediaPosterItem(item: item, width: 110) {
                                 router.navigate(to: .mediaDetail(item))
                             }
                             .onAppear {
-                                if item.id == state.filteredResults.last?.id {
+                                if item.uniqueIdentityKey == state.filteredResults.last?.uniqueIdentityKey {
                                     Task { await state.performSearch(reset: false) }
                                 }
                             }

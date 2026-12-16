@@ -7,6 +7,11 @@ struct CatalogView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 110), spacing: 12)]
 
+    /**
+     * Calcula cuántos filtros de catálogo están modificados respecto a sus valores por defecto para mostrar el badge en el botón flotante.
+     *
+     * @return Número entero de filtros activos (de 0 a 4).
+     */
     private var activeFilterCount: Int {
         var count = 0
         if state.selectedSort != state.sortOptions[0] { count += 1 }
@@ -26,12 +31,12 @@ struct CatalogView: View {
                 } else {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(state.mediaList) { item in
+                            ForEach(state.mediaList, id: \.uniqueIdentityKey) { item in
                                 MediaPosterItem(item: item, width: 110) {
                                     router.navigate(to: .mediaDetail(item))
                                 }
                                 .onAppear {
-                                    if item.id == state.mediaList.last?.id {
+                                    if item.uniqueIdentityKey == state.mediaList.last?.uniqueIdentityKey {
                                         Task { await state.load(reset: false) }
                                     }
                                 }

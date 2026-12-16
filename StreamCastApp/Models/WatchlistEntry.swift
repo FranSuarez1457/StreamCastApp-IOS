@@ -19,6 +19,11 @@ struct WatchlistEntry: Identifiable, Codable, Hashable {
     var episodesWatched: Int = 0
     var totalEpisodes: Int = 0
 
+    /**
+     * Calcula el porcentaje de episodios completados de esta entrada aplicando las reglas de WatchlistRules.
+     *
+     * @return Porcentaje completado entre 0.0 y 100.0.
+     */
     var progressPercentage: Double {
         WatchlistRules.calculateEpisodeProgress(episodesWatched: episodesWatched, totalEpisodes: totalEpisodes)
     }

@@ -22,6 +22,11 @@ struct DownloadItem: Identifiable, Codable, Hashable {
     var createdAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     var type: String = "MOVIE"
 
+    /**
+     * Calcula la fracción completada de la descarga acotada entre 0.0 y 1.0.
+     *
+     * @return Fracción decimal de progreso (0.0 si aún se desconoce el tamaño total).
+     */
     var progressFraction: Double {
         guard totalBytes > 0 else { return 0 }
         return min(1.0, max(0.0, Double(downloadedBytes) / Double(totalBytes)))

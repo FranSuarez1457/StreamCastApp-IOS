@@ -71,22 +71,25 @@ struct DownloadsView: View {
 
                             if item.status == .completed, let url = manager.localFileURL(for: item) {
                                 Button {
-                                    router.launchPlayer(
-                                        PlayerLaunchPayload(
-                                            videoUrl: url.absoluteString,
-                                            title: item.title,
-                                            alternativeUrls: [],
-                                            posterUrl: item.posterUrl,
-                                            mediaId: item.mediaId,
-                                            mediaType: item.type.lowercased(),
-                                            startPositionMs: 0,
-                                            seriesImdbId: nil,
-                                            seriesTmdbId: nil,
-                                            seasonNumber: nil,
-                                            episodeNumber: nil,
-                                            seriesTitle: nil
+                                    Task {
+                                        let savedPos = await MediaRepository.shared.getSavedPositionMs(mediaId: item.mediaId)
+                                        router.launchPlayer(
+                                            PlayerLaunchPayload(
+                                                videoUrl: url.absoluteString,
+                                                title: item.title,
+                                                alternativeUrls: [],
+                                                posterUrl: item.posterUrl,
+                                                mediaId: item.mediaId,
+                                                mediaType: MediaItem.normalizeMediaType(item.type),
+                                                startPositionMs: savedPos,
+                                                seriesImdbId: nil,
+                                                seriesTmdbId: MediaItem.extractTmdbId(from: item.mediaId),
+                                                seasonNumber: nil,
+                                                episodeNumber: nil,
+                                                seriesTitle: nil
+                                            )
                                         )
-                                    )
+                                    }
                                 } label: {
                                     Image(systemName: "play.circle.fill")
                                         .font(.title2)

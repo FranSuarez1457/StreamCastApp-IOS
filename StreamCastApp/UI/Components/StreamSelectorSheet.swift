@@ -12,6 +12,11 @@ struct StreamSelectorSheet: View {
 
     private let filters = ["Todos", "Real-Debrid", "Español", "VOSE", "4K / 1080p", "Peerflix", "Torrentio"]
 
+    /**
+     * Filtra las fuentes disponibles según el criterio activo (Real-Debrid, idioma, calidad o proveedor).
+     *
+     * @return Arreglo de StreamOption que coinciden con el filtro seleccionado.
+     */
     private var filteredStreams: [StreamOption] {
         streams.filter { s in
             switch selectedFilter {

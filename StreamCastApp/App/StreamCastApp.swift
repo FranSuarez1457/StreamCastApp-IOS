@@ -77,8 +77,13 @@ struct MainTabContainerView: View {
         .fullScreenCover(item: $router.activePlayerPayload) { payload in
             PlayerView(payload: payload)
         }
-        .task {
-            _ = try? await supabase.fetchRealDebridKey()
+        .task(id: supabase.userId) {
+            await supabase.refreshUserProfile()
+        }
+        .onChange(of: supabase.userId) { _ in
+            router.popToRoot()
+            HomeState.shared.resetForAccountChange()
+            ProfileState.shared.resetForAccountChange()
         }
     }
 }

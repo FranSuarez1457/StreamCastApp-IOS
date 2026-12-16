@@ -72,7 +72,7 @@ struct MediaHorizontalRow: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(items) { item in
+                        ForEach(items, id: \.uniqueIdentityKey) { item in
                             MediaPosterItem(item: item) {
                                 onItemClick(item)
                             }
@@ -144,7 +144,7 @@ struct HeroBannerView: View {
         if !items.isEmpty {
             GeometryReader { geo in
                 TabView(selection: $currentIndex) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(items.enumerated()), id: \.element.uniqueIdentityKey) { index, item in
                         ZStack(alignment: .bottomLeading) {
                             AsyncImage(url: URL(string: item.backdropUrl ?? item.posterUrl ?? "")) { phase in
                                 switch phase {

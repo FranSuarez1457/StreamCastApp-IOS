@@ -7,6 +7,11 @@ enum MainTab: String, CaseIterable, Hashable {
     case series = "Series"
     case profile = "Perfil"
 
+    /**
+     * Devuelve el nombre del símbolo SF Symbol asociado a cada pestaña principal de la aplicación.
+     *
+     * @return Nombre del icono SF Symbol correspondiente a la pestaña.
+     */
     var iconName: String {
         switch self {
         case .home: return "house.fill"

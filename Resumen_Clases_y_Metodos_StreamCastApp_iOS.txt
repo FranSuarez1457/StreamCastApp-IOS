@@ -1,0 +1,535 @@
+================================================================================
+INFORME RESUMIDO DE CLASES Y MÉTODOS - STREAMCASTAPP (iOS / iPadOS)
+================================================================================
+Descripción en texto plano de todas las clases, estructuras, enumeraciones y
+métodos del proyecto iOS (37 archivos Swift, sin fragmentos de código).
+
+--------------------------------------------------------------------------------
+1. ARRANQUE Y NAVEGACIÓN DE LA APLICACIÓN
+--------------------------------------------------------------------------------
+
+Enumeración: MainTab  (Archivo: App/AppRouter.swift)
+  Qué hace: Enumeración que define las cinco pestañas principales de la barra inferior (Inicio, Buscar, Películas, Series y Perfil) junto a sus títulos e iconos.
+  Contenido (métodos y propiedades calculadas):
+    - iconName (Propiedad calculada): Devuelve el nombre del símbolo SF Symbol asociado a cada pestaña principal de la aplicación.
+
+Enumeración: AppRoute  (Archivo: App/AppRouter.swift)
+  Qué hace: Enumeración que define todas las rutas de navegación posibles dentro de la aplicación (ficha de película/serie, detalle de episodio, catálogo de plataforma, vistos y descargas).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: PlayerLaunchPayload  (Archivo: App/AppRouter.swift)
+  Qué hace: Estructura de datos que agrupa toda la información necesaria para abrir el reproductor de vídeo (URL principal, fuentes alternativas, título, póster, minuto de inicio, identificador y datos de episodio).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: AppRouter  (Archivo: App/AppRouter.swift)
+  Qué hace: Clase observable encargada de gestionar la pestaña seleccionada, la pila de navegación de pantallas y el lanzamiento del reproductor a pantalla completa.
+  Contenido (métodos y propiedades calculadas):
+    - navigate (Método): Añade una nueva ruta al historial de navegación para mostrar la pantalla destino.
+    - popToRoot (Método): Reinicia la pila de navegación volviendo a la vista raíz de la pestaña actual.
+    - launchPlayer (Método): Lanza el reproductor de vídeo a pantalla completa con la configuración del medio indicado.
+
+Estructura: StreamCastApp  (Archivo: App/StreamCastApp.swift)
+  Qué hace: Punto de entrada principal de la aplicación iOS. Decide si mostrar la pantalla de inicio de sesión o el contenedor principal de pestañas según el estado de autenticación.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: MainTabContainerView  (Archivo: App/StreamCastApp.swift)
+  Qué hace: Vista contenedora principal que monta la barra de pestañas, conecta las rutas de navegación, gestiona el cambio de cuenta y presenta el reproductor a pantalla completa.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+--------------------------------------------------------------------------------
+2. NÚCLEO, RED, TEMA VISUAL Y GOOGLE CAST
+--------------------------------------------------------------------------------
+
+Estructura: CastDevice  (Archivo: Core/CastManager.swift)
+  Qué hace: Estructura que representa un dispositivo externo de Google Cast o Chromecast detectado en la red local.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: CastManager  (Archivo: Core/CastManager.swift)
+  Qué hace: Clase singleton que gestiona el descubrimiento de dispositivos Chromecast mediante VLCKit (Bonjour/mDNS), la selección o desconexión de envío a pantalla y la detección de rutas AirPlay del sistema.
+  Contenido (métodos y propiedades calculadas):
+    - isCastingToChromecast (Propiedad calculada): Indica si actualmente hay un dispositivo Google Cast / Chromecast seleccionado para envío.
+    - isAnyCastActive (Propiedad calculada): Indica si la reproducción está siendo enviada a cualquier pantalla externa (Chromecast o AirPlay).
+    - activeDisplayName (Propiedad calculada): Obtiene el nombre visible del dispositivo externo conectado actualmente (priorizando Chromecast sobre AirPlay).
+    - init (Método): Inicializa el singleton CastManager suscribiéndose a cambios de ruta de audio/AirPlay del sistema.
+    - startDiscovery (Método): Inicia la búsqueda en red local (mDNS/Bonjour) de dispositivos Google Cast / Chromecast mediante VLCKit.
+    - refreshDiscovery (Método): Reinicia por completo el descubrimiento de dispositivos Google Cast limpiando la lista previa.
+    - stopDiscovery (Método): Detiene todos los descubridores VLCRendererDiscoverer activos y libera sus delegados.
+    - selectDevice (Método): Establece el dispositivo Google Cast activo hacia el cual se enviará la reproducción.
+    - disconnectChromecast (Método): Desconecta la sesión activa de Google Cast / Chromecast y devuelve el vídeo al dispositivo local.
+    - refreshRouteState (Método): Consulta la sesión de audio actual de iOS para detectar si existe una ruta AirPlay activa.
+    - addRendererItem (Método): Registra un dispositivo Chromecast descubierto en la lista publicada evitando duplicados.
+    - removeRendererItem (Método): Elimina de la lista un dispositivo Chromecast que dejó de estar disponible en la red local.
+    - rendererDiscovererItemAdded (Método): Callback del delegado de VLCKit invocado cuando aparece un nuevo dispositivo Google Cast en la red.
+    - rendererDiscovererItemDeleted (Método): Callback del delegado de VLCKit invocado cuando desaparece un dispositivo Google Cast de la red.
+
+Enumeración: Constants  (Archivo: Core/Constants.swift)
+  Qué hace: Enumeración estática que centraliza las constantes de configuración de la aplicación (URLs y claves de TMDB, Supabase, addons de Stremio y Real-Debrid).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: NetworkMonitor  (Archivo: Core/NetworkMonitor.swift)
+  Qué hace: Clase singleton que supervisa en tiempo real la conectividad a Internet del dispositivo mediante el framework Network de Apple y avisa cuando se recupera la red.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializa el monitor de red NWPathMonitor en una cola dedicada y notifica cuando se recupera la conexión.
+
+Extensión: Color  (Archivo: Core/Theme.swift)
+  Qué hace: Extensión de colores del sistema que define la paleta visual oscura Amethyst Cinema de la aplicación y permite crear colores desde valores hexadecimales.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializa un color SwiftUI en espacio sRGB a partir de un valor hexadecimal entero.
+
+Estructura: AmethystCardStyle  (Archivo: Core/Theme.swift)
+  Qué hace: Modificador visual reutilizable que aplica el estilo de tarjeta oscura con bordes redondeados y contorno sutil característico de la interfaz.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Extensión: View  (Archivo: Core/Theme.swift)
+  Qué hace: Extensión de vistas SwiftUI que ofrece el modificador de conveniencia para aplicar el estilo de tarjeta Amethyst a cualquier componente.
+  Contenido (métodos y propiedades calculadas):
+    - amethystCard (Método): Modificador de conveniencia para aplicar el estilo de tarjeta Amethyst Cinema a cualquier vista.
+
+--------------------------------------------------------------------------------
+3. MODELOS DE DATOS Y REGLAS DE DOMINIO
+--------------------------------------------------------------------------------
+
+Enumeración: DownloadStatus  (Archivo: Models/DownloadItem.swift)
+  Qué hace: Enumeración que representa el estado actual de una descarga offline (descargando, completada, fallida o pausada).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: DownloadItem  (Archivo: Models/DownloadItem.swift)
+  Qué hace: Estructura modelo que almacena los metadatos, el progreso en bytes, el nombre de archivo local y el estado de una película o episodio descargado.
+  Contenido (métodos y propiedades calculadas):
+    - progressFraction (Propiedad calculada): Calcula la fracción completada de la descarga acotada entre 0.0 y 1.0.
+
+Estructura: Episode  (Archivo: Models/Episode.swift)
+  Qué hace: Estructura modelo que representa un episodio concreto de una serie con temporada, número, título, duración, miniatura y sinopsis.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Crea una instancia de Episode con los metadatos de un episodio de serie.
+
+Estructura: LocalMediaEntity  (Archivo: Models/LocalMediaEntity.swift)
+  Qué hace: Estructura modelo para persistir el progreso de visualización local por cuenta (posición en milisegundos, duración, temporada, episodio, estado visto y última fecha).
+  Contenido (métodos y propiedades calculadas):
+    - progressFraction (Propiedad calculada): Calcula la fracción completada de reproducción acotada entre 0.0 y 1.0 a partir de posición y duración.
+    - remainingMinutesText (Propiedad calculada): Genera el texto legible con los minutos restantes de visualización para las tarjetas de "Continuar viendo".
+
+Estructura: MediaItem  (Archivo: Models/MediaItem.swift)
+  Qué hace: Estructura modelo central de película o serie en toda la app. Normaliza tipos, pósters e identificadores TMDB para evitar duplicados y redirecciones erróneas.
+  Contenido (métodos y propiedades calculadas):
+    - isSeries (Propiedad calculada): Indica si el elemento corresponde a una serie de televisión tras normalizar su tipo.
+    - isMovie (Propiedad calculada): Indica si el elemento corresponde a una película.
+    - tmdbId (Propiedad calculada): Obtiene el identificador numérico de TMDB extrayéndolo de id o link de forma segura.
+    - uniqueIdentityKey (Propiedad calculada): Clave compuesta única para identificar el elemento en listas SwiftUI evitando colisiones entre películas y series con el mismo ID TMDB y unificando formatos equivalentes ("81188" y "tmdb://movie/81188").
+    - remoteKey (Propiedad calculada): Devuelve el identificador canónico usado en columnas remotas de Supabase (link o media_id).
+    - normalizeMediaType (Método): Normaliza cualquier variante de tipo multimedia proveniente de TMDB, Android o Supabase a "movie" o "serie".
+    - normalizePosterUrl (Método): Normaliza una URL de póster o fondo completando rutas relativas de TMDB (que comienzan por "/").
+    - extractTmdbId (Método): Extrae de forma segura un identificador numérico TMDB desde formatos puros, rutas TMDB o IDs de episodio, descartando identificadores sintéticos de fila ("row_" o "title:") para evitar redirecciones a películas erróneas.
+    - matches (Método): Comprueba si este elemento coincide con otro mediante su identificador TMDB, link o clave remota.
+    - init (Método): Crea una instancia de MediaItem representando una película o serie del catálogo.
+
+Estructura: Platform  (Archivo: Models/Platform.swift)
+  Qué hace: Estructura modelo que representa una plataforma de streaming disponible en España (Netflix, Max, Disney+, Prime Video, Apple TV+, SkyShowtime, Movistar+ y Filmin).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: StreamOption  (Archivo: Models/StreamOption.swift)
+  Qué hace: Estructura modelo que describe una fuente de reproducción disponible (URL o enlace magnet, proveedor, calidad, idioma, soporte Real-Debrid y puntuación de ordenación).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: UserProfile  (Archivo: Models/UserProfile.swift)
+  Qué hace: Estructura modelo con los datos básicos de la cuenta del usuario autenticado (identificador, nombre, nombre de usuario y correo electrónico).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Enumeración: WatchStatus  (Archivo: Models/WatchlistEntry.swift)
+  Qué hace: Enumeración que define el estado de seguimiento de una serie o película en la lista de seguimiento (pendiente, viendo o completado).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: WatchlistEntry  (Archivo: Models/WatchlistEntry.swift)
+  Qué hace: Estructura modelo que representa una entrada de seguimiento con valoración del usuario y conteo de episodios vistos frente al total.
+  Contenido (métodos y propiedades calculadas):
+    - progressPercentage (Propiedad calculada): Calcula el porcentaje de episodios completados de esta entrada aplicando las reglas de WatchlistRules.
+
+Enumeración: WatchlistRules  (Archivo: Models/WatchlistEntry.swift)
+  Qué hace: Conjunto de reglas de negocio puras para calcular porcentajes de progreso, normalizar entradas, evitar duplicados y ordenar listas de seguimiento.
+  Contenido (métodos y propiedades calculadas):
+    - calculateEpisodeProgress (Método): Calcula el porcentaje de progreso de episodios vistos de una serie acotado entre 0 y 100.
+    - calculatePlaybackProgress (Método): Calcula el porcentaje de reproducción de un vídeo en milisegundos acotado entre 0 y 100.
+    - deduplicateEntries (Método): Elimina entradas duplicadas de la lista de seguimiento conservando la primera aparición por mediaId.
+    - filterEntries (Método): Filtra entradas de la lista de seguimiento según tipo de contenido y estado de visualización.
+
+--------------------------------------------------------------------------------
+4. PERSISTENCIA LOCAL, REPOSITORIO Y DESCARGAS
+--------------------------------------------------------------------------------
+
+Clase: DownloadManager  (Archivo: Services/Local/DownloadManager.swift)
+  Qué hace: Clase singleton que gestiona las descargas de vídeo offline con URLSession, controla el almacenamiento libre del dispositivo, pausa/reanuda/elimina descargas y guarda los archivos en el almacenamiento local.
+  Contenido (métodos y propiedades calculadas):
+    - downloadsDirectory (Propiedad calculada): Obtiene (y crea si no existe) el directorio local StreamCastDownloads dentro de Documents para almacenar archivos descargados.
+    - init (Método): Inicializa el gestor singleton de descargas y sincroniza el listado con los archivos presentes en disco.
+    - refreshDownloads (Método): Recarga el listado de descargas desde almacenamiento local y elimina registros completados cuyo archivo ya no exista.
+    - availableStorageBytes (Método): Consulta los bytes libres disponibles en el sistema de archivos del dispositivo iOS/iPadOS.
+    - localFileURL (Método): Obtiene la URL local de un archivo descargado si su estado es completado y existe físicamente en disco.
+    - isDownloaded (Método): Comprueba si un título ya se encuentra descargado y listo para reproducirse sin conexión.
+    - startDownload (Método): Valida límites de cuota y espacio libre e inicia una descarga HTTP en segundo plano de sesión.
+    - deleteDownload (Método): Cancela una descarga activa si procede, borra el archivo local del disco y elimina su registro persistido.
+    - formatBytes (Método): Formatea una cantidad de bytes en una cadena legible para el usuario (MB, GB, etc.).
+    - urlSession (Método): Delegado de URLSession invocado periódicamente al recibir datos para actualizar el progreso de descarga.
+    - urlSession (Método): Delegado de URLSession invocado al completarse la descarga para mover el archivo temporal al directorio definitivo.
+    - urlSession (Método): Delegado de URLSession invocado al terminar la tarea con error para marcar la descarga como fallida.
+
+Clase: LocalStorageStore  (Archivo: Services/Local/LocalStorageStore.swift)
+  Qué hace: Clase singleton encargada de leer y guardar en UserDefaults el progreso de reproducción separado estrictamente por cuenta de usuario y los metadatos de descargas.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado que limpia la caché global heredada (v1) para asegurar que "Continuar viendo" quede ligado exclusivamente a cada cuenta.
+    - resolvedMediaKey (Método): Devuelve la clave de UserDefaults correspondiente a la cuenta activa, o nil si no hay usuario autenticado.
+    - loadMediaEntities (Método): Recupera desde UserDefaults el diccionario de entidades multimedia locales pertenecientes únicamente a la cuenta indicada.
+    - saveMediaEntities (Método): Serializa a JSON y persiste en UserDefaults el diccionario de entidades multimedia locales bajo la clave exclusiva de la cuenta.
+    - clearMediaEntities (Método): Elimina por completo la caché local de progreso de reproducción para una cuenta concreta.
+    - getMedia (Método): Obtiene el registro local de un medio concreto perteneciente a la cuenta activa.
+    - upsertMedia (Método): Inserta o actualiza una entidad multimedia local dentro del almacenamiento exclusivo de la cuenta activa.
+    - getContinueWatchingList (Método): Devuelve la lista de títulos elegibles para "Continuar viendo" de la cuenta activa ordenados por última reproducción.
+    - removeFromContinueWatching (Método): Restablece a cero la posición guardada de un título para retirarlo de la fila "Continuar viendo" de la cuenta activa.
+    - loadDownloads (Método): Carga desde UserDefaults el listado de metadatos de descargas locales.
+    - saveDownloads (Método): Serializa a JSON y guarda en UserDefaults la lista de metadatos de descargas locales.
+
+Clase: MediaRepository  (Archivo: Services/Local/MediaRepository.swift)
+  Qué hace: Clase repositorio que coordina el almacenamiento local por cuenta y Supabase para guardar progreso, sincronizar Continuar viendo, recuperar el minuto exacto de reanudación y marcar títulos como vistos.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el uso del repositorio como singleton.
+    - saveDetailedProgress (Método): Guarda el progreso detallado de reproducción vinculado exclusivamente a la cuenta activa, tanto en caché local por cuenta como en Supabase.
+    - removeFromContinueWatching (Método): Elimina un título de la sección "Continuar viendo" de la cuenta activa tanto en caché local como en Supabase.
+    - getContinueWatchingMerged (Método): Obtiene y sincroniza los registros de "Continuar viendo" ligados a la cuenta activa usando Supabase como fuente de verdad multi-dispositivo (purgando elementos eliminados en otros dispositivos) y usando la caché local de esa cuenta solo sin conexión.
+    - getSavedPositionMs (Método): Recupera la posición guardada en milisegundos para una película o episodio concreto de la cuenta activa, consultando primero la caché local/en memoria y, si no existe o está a cero, comprobando Supabase en directo para recoger el progreso guardado desde otros dispositivos (como Android).
+    - matchesEntity (Método): Comprueba si una entidad local coincide con el identificador TMDB, mediaId y episodio buscados.
+    - usablePosition (Método): Extrae la posición reanudable en milisegundos descartando valores menores de 4 segundos o ya al final del vídeo.
+    - markAsWatched (Método): Marca un título como visto en la cuenta activa (caché local y Supabase), retirándolo simultáneamente de "Continuar viendo".
+
+--------------------------------------------------------------------------------
+5. SERVICIOS REMOTOS (SUPABASE, TMDB Y FUENTES DE VÍDEO)
+--------------------------------------------------------------------------------
+
+Clase: StreamResolverClient  (Archivo: Services/Remote/StreamResolverClient.swift)
+  Qué hace: Clase singleton que consulta fuentes de vídeo en paralelo desde servidores propios en Supabase y addons de Stremio (Peerflix, Torrentio, Comet, MediaFusion y Annatar), resuelve enlaces magnet mediante Real-Debrid y ordena los resultados por calidad e idioma.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el patrón singleton en StreamResolverClient.
+    - getDemoStreams (Método): Devuelve un conjunto de streams públicos de prueba (HLS y MP4) usados como respaldo cuando no hay fuentes.
+    - fetchStreams (Método): Busca fuentes reproducibles consultando servidores propios en Supabase y addons Stremio en paralelo.
+    - queryStremioAddon (Método): Consulta un endpoint de addon compatible con Stremio y parsea sus streams en objetos StreamOption.
+    - resolveTorrentViaRealDebrid (Método): Resuelve un enlace magnet/infoHash a través de la API REST de Real-Debrid en 4 pasos hasta obtener una URL directa.
+    - extractInfoHash (Método): Extrae el identificador hexadecimal infoHash (btih) contenido dentro de una URL magnet o de stream.
+    - detectQuality (Método): Detecta la resolución y rango dinámico (4K, 1080p, 720p, 480p, DV, HDR) a partir del texto descriptivo de un stream.
+    - detectLanguage (Método): Identifica el idioma o pista de subtítulos principal del stream mediante coincidencia de palabras clave y banderas.
+    - extractFileSize (Método): Extrae el tamaño del archivo (en GB o MB) desde la descripción del stream usando expresiones regulares.
+    - scoreStream (Método): Calcula una puntuación numérica para priorizar las mejores fuentes (servidor propio, Real-Debrid, español y calidad).
+
+Estructura: ContinueWatchingRecord  (Archivo: Services/Remote/SupabaseClient.swift)
+  Qué hace: Estructura de registro que representa una fila de la tabla continue_watching de Supabase.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: UserListRecord  (Archivo: Services/Remote/SupabaseClient.swift)
+  Qué hace: Estructura de registro que representa una lista personalizada creada por el usuario en la tabla user_lists de Supabase.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: CustomStreamRecord  (Archivo: Services/Remote/SupabaseClient.swift)
+  Qué hace: Estructura de registro que representa un enlace de vídeo propio almacenado en la tabla custom_streams de Supabase.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: SupabaseClient  (Archivo: Services/Remote/SupabaseClient.swift)
+  Qué hace: Clase singleton que gestiona toda la comunicación con Supabase: inicio de sesión, registro, renovación automática de tokens JWT ante caducidad o HTTP 401, perfil, Real-Debrid, favoritos, vistos, continuar viendo, listas personalizadas y streams propios.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializa el cliente singleton de Supabase restaurando cualquier sesión guardada previamente en local.
+    - loadLocalSession (Método): Carga el token de acceso, datos del perfil y clave Real-Debrid almacenados en UserDefaults.
+    - logout (Método): Cierra la sesión activa eliminando tokens, perfil, clave Real-Debrid y reseteando el estado en memoria de todas las pantallas.
+    - extractJwtExpiration (Método): Decodifica el claim exp (segundos Unix) de un token JWT de Supabase para detectar caducidad antes de enviar la petición.
+    - ensureValidAccessToken (Método): Devuelve un access_token JWT vigente, renovándolo automáticamente con refresh_token si falta menos de 60 segundos para caducar.
+    - refreshSessionToken (Método): Renueva la sesión de usuario en Supabase Auth mediante grant_type=refresh_token deduplicando peticiones concurrentes.
+    - makeRequest (Método): Construye una petición HTTP URLRequest dirigida a Supabase con cabeceras de API Key, autorización y cuerpo JSON.
+    - executeJSON (Método): Ejecuta una petición HTTP contra Supabase y deserializa la respuesta JSON junto a su HTTPURLResponse.
+    - executeAuthenticatedJSON (Método): Ejecuta una petición autenticada contra Supabase renovando automáticamente el JWT si caducó o si el servidor responde HTTP 401.
+    - ensureSuccess (Método): Verifica que una respuesta HTTP de Supabase tenga código 2xx; en caso contrario lanza un NSError descriptivo.
+    - encodeQueryValue (Método): Codifica un valor de filtro para consultas PostgREST escapando caracteres reservados de URL y operadores.
+    - postgrestQuotedEncoded (Método): Envuelve y escapa un valor entre comillas dobles para operadores PostgREST in.(...) y or=(...), evitando errores HTTP 400 cuando contiene : (tmdb://movie/..., Spider-Man: ...), ,, / o paréntesis.
+    - linkCandidates (Método): Genera todas las variantes de clave válidas en Supabase para un mismo título (ID numérico y URIs tmdb://...) garantizando compatibilidad total entre filas antiguas y el formato actual de Android/iOS.
+    - canonicalWatchedLink (Método): Construye el valor canónico de link para nuevas inserciones en watched y favorites, respetando el formato URI tmdb://movie/<id> / tmdb://tv/<id> compatible con la restricción UNIQUE (user_id, link).
+    - nonEmptyString (Método): Extrae una representación de texto no vacía a partir de un valor JSON que puede ser String o NSNumber.
+    - parseMediaItems (Método): Transforma un arreglo de filas PostgREST (favorites, watched o list_items) en MediaItem deduplicados y con IDs seguros. Nunca usa el PK numérico interno id de Supabase como ID de TMDB para evitar abrir películas distintas al pulsar.
+    - signIn (Método): Inicia sesión de usuario en Supabase Auth mediante correo y contraseña, limpia cachés de cuentas previas y persiste la sesión.
+    - signUp (Método): Registra un nuevo usuario en Supabase Auth comprobando primero que el username no esté ocupado y creando su perfil en la tabla profiles.
+    - refreshUserProfile (Método): Sincroniza desde la tabla profiles el nombre, username, email y API Key de Real-Debrid del usuario autenticado.
+    - fetchRealDebridKey (Método): Descarga desde la tabla profiles de Supabase la API Key de Real-Debrid del usuario y la sincroniza en local.
+    - saveRealDebridKey (Método): Actualiza la API Key de Real-Debrid del usuario en la tabla profiles de Supabase y en UserDefaults.
+    - getFavorites (Método): Obtiene la lista de títulos marcados como favoritos ("Mi Lista") del usuario autenticado desde Supabase.
+    - addFavorite (Método): Añade o actualiza un título en la tabla favorites de Supabase evitando duplicados y respetando el esquema real.
+    - removeFavorite (Método): Elimina un título de los favoritos del usuario en Supabase coincidiendo por cualquier variante de link y opcionalmente por título.
+    - getWatched (Método): Obtiene la lista de títulos marcados como vistos desde Supabase (ordenados del más reciente al más antiguo), usando la caché local de esa cuenta únicamente como respaldo offline si falla la conexión.
+    - addWatched (Método): Registra o actualiza un título como visto en la tabla watched de Supabase y actualiza la caché local de la cuenta.
+    - removeWatched (Método): Quita un título del historial de vistos del usuario en Supabase (cubriendo variantes numéricas y tmdb://) y de la caché local.
+    - loadCachedWatched (Método): Recupera la copia en caché local de los títulos vistos para un identificador de usuario concreto.
+    - saveCachedWatched (Método): Guarda en UserDefaults una copia en caché JSON de los títulos vistos del usuario.
+    - appendCachedWatched (Método): Añade un elemento al principio de la caché local de vistos de la cuenta evitando duplicados.
+    - removeCachedWatched (Método): Elimina un título de la caché local de vistos de la cuenta tras borrarlo en Supabase.
+    - getContinueWatching (Método): Obtiene desde Supabase los registros de "Continuar viendo" ligados a la cuenta actual ordenados por marca temporal descendente.
+    - saveContinueWatching (Método): Inserta o actualiza el progreso de visualización en la tabla continue_watching de Supabase para la cuenta actual.
+    - removeContinueWatching (Método): Elimina un registro de la tabla continue_watching de Supabase para el usuario actual.
+    - getUserLists (Método): Recupera todas las listas personalizadas creadas por el usuario autenticado en Supabase con el conteo de elementos.
+    - createUserList (Método): Crea una nueva lista personalizada pública en Supabase generando automáticamente un código compartible LST-XXXXXX.
+    - deleteUserList (Método): Elimina permanentemente una lista personalizada del usuario actual en Supabase.
+    - getListItems (Método): Obtiene todos los elementos multimedia contenidos dentro de una lista personalizada.
+    - addMediaToList (Método): Añade o actualiza una película o serie en una lista personalizada dentro de la tabla list_items de Supabase.
+    - removeMediaFromList (Método): Elimina un título concreto de una lista personalizada en Supabase cubriendo variantes de media_id.
+    - getSharedList (Método): Busca una lista pública compartida por otro usuario mediante su código compartible (share_code) o ID.
+    - getCustomStreams (Método): Consulta los streams privados activos en la tabla custom_streams filtrados por película o episodio.
+
+Estructura: MovieFullDetails  (Archivo: Services/Remote/TmdbClient.swift)
+  Qué hace: Estructura con los detalles ampliados de una película obtenidos desde TMDB (sinopsis, géneros, año, duración en minutos y valoración).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: SeriesFullDetails  (Archivo: Services/Remote/TmdbClient.swift)
+  Qué hace: Estructura con los detalles ampliados de una serie obtenidos desde TMDB (sinopsis, géneros, año, número y nombres de temporadas).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: TmdbClient  (Archivo: Services/Remote/TmdbClient.swift)
+  Qué hace: Clase singleton que consume la API v3 de TMDB en español para obtener tendencias, catálogos filtrados, búsquedas, colecciones editoriales, fichas completas, episodios, proveedores en España, recomendaciones e identificadores IMDb.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el acceso a TmdbClient mediante el singleton compartido.
+    - movieGenreId (Método): Convierte el nombre de un género de película en español a su identificador numérico de TMDB.
+    - tvGenreId (Método): Convierte el nombre de un género de serie en español a su identificador numérico de TMDB.
+    - platformId (Método): Mapea el nombre comercial de una plataforma OTT en España a su watch_provider ID en TMDB.
+    - fetchJSON (Método): Realiza una petición GET a la API v3 de TMDB adjuntando automáticamente la api_key y parseando la respuesta JSON.
+    - getTrending (Método): Obtiene las tendencias semanales globales (películas y series) en español para el banner principal.
+    - getPopularMovies (Método): Obtiene una página del catálogo de películas populares en español desde TMDB.
+    - getPopularSeries (Método): Obtiene una página del catálogo de series populares en español desde TMDB.
+    - getTopRatedMovies (Método): Obtiene una página de las películas mejor valoradas ("Joyas Aclamadas") en español desde TMDB.
+    - getRecommendations (Método): Obtiene recomendaciones personalizadas en TMDB a partir de una película o serie concreta.
+    - getSimilar (Método): Obtiene títulos similares en TMDB para una película o serie determinada.
+    - searchMulti (Método): Realiza una búsqueda multi-entidad (películas y series) por texto libre en TMDB.
+    - getGeneralCatalog (Método): Consulta el endpoint /discover de TMDB aplicando filtros combinables de ordenación, género, plataforma ES y festividad.
+    - getFilteredCatalog (Método): Obtiene el catálogo filtrado por una plataforma de streaming concreta en España (región ES).
+    - fetchExploreCollection (Método): Agrega y deduplica los títulos pertenecientes a una colección editorial (sagas, colecciones TMDB, IDs manuales y discover).
+    - fetchMovieFullDetails (Método): Obtiene los detalles completos de una película desde TMDB (sinopsis, géneros, año, duración en minutos y nota media).
+    - fetchSeriesFullDetails (Método): Obtiene los detalles completos de una serie desde TMDB incluyendo sus temporadas válidas (season_number > 0).
+    - fetchSeasonEpisodes (Método): Descarga el listado de episodios de una temporada específica de una serie desde TMDB.
+    - fetchWatchProviders (Método): Consulta los proveedores de streaming/alquiler/compra donde está disponible un título en España (ES).
+    - fetchImdbId (Método): Obtiene el identificador externo de IMDb (formato "ttXXXXXXX") asociado a una película o serie de TMDB.
+    - resolveItemByTitle (Método): Busca en TMDB la coincidencia exacta por título y tipo (película o serie) como respaldo para filas legadas sin ID numérico.
+    - parseMediaList (Método): Transforma el arreglo "results" de una respuesta JSON de TMDB en una lista de MediaItem válidos.
+    - parseSingleItem (Método): Convierte un diccionario JSON individual de TMDB en un MediaItem, descartando personas y elementos sin póster.
+
+--------------------------------------------------------------------------------
+6. GESTIÓN DE ESTADO COMPARTIDO
+--------------------------------------------------------------------------------
+
+Clase: HomeState  (Archivo: State/AppStates.swift)
+  Qué hace: Clase de estado compartido para la pantalla Inicio: almacena el banner de tendencias, filas de populares, aclamadas, Continuar viendo y recomendaciones personalizadas.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el patrón singleton en HomeState.
+    - loadIfNeeded (Método): Carga en paralelo las secciones de la pantalla Inicio (tendencias, populares, aclamadas, continuar viendo y recomendaciones).
+    - refreshContinueWatching (Método): Actualiza únicamente la fila "Continuar viendo" fusionando progreso local y remoto de la cuenta activa.
+    - resetForAccountChange (Método): Limpia los datos específicos de la cuenta en la pantalla de Inicio al cerrar sesión o cambiar de usuario.
+
+Estructura: ExploreCollection  (Archivo: State/AppStates.swift)
+  Qué hace: Estructura que define cada colección editorial destacada en la pantalla Buscar (sagas, géneros, crimen y festividades) junto a sus criterios de consulta en TMDB.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Clase: SearchState  (Archivo: State/AppStates.swift)
+  Qué hace: Clase de estado compartido para la pantalla Buscar: gestiona el texto buscado, la colección activa, los filtros de categoría/tipo y la carga paginada de resultados.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el patrón singleton en SearchState.
+    - filteredResults (Propiedad calculada): Filtra los resultados de búsqueda actuales según el chip de tipo activo ("Todo", "Películas" o "Series").
+    - performSearch (Método): Ejecuta una búsqueda paginada en TMDB por texto libre o por la colección editorial activa.
+
+Clase: CatalogStateHolder  (Archivo: State/AppStates.swift)
+  Qué hace: Clase de estado reutilizable para las pantallas de catálogo general (Películas y Series), gestionando ordenación, género, plataforma, festividad y paginación.
+  Contenido (métodos y propiedades calculadas):
+    - genreOptions (Propiedad calculada): Devuelve el catálogo de opciones de género en español disponibles según si el contenedor muestra películas o series.
+    - init (Método): Crea un contenedor de estado de catálogo para un tipo concreto de contenido.
+    - load (Método): Carga una página del catálogo general aplicando los filtros activos de orden, género, plataforma y festividad.
+
+Clase: ProfileState  (Archivo: State/AppStates.swift)
+  Qué hace: Clase de estado compartido para la pantalla Perfil: sincroniza y mantiene en memoria Mi Lista (favoritos), el historial de Vistos y las listas personalizadas del usuario.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializador privado para garantizar el patrón singleton en ProfileState.
+    - loadAll (Método): Carga en paralelo desde Supabase los favoritos, títulos vistos, listas personalizadas y la clave Real-Debrid del usuario.
+    - resetForAccountChange (Método): Limpia las colecciones en memoria del perfil al cerrar sesión o cambiar de cuenta.
+
+--------------------------------------------------------------------------------
+7. COMPONENTES REUTILIZABLES DE INTERFAZ
+--------------------------------------------------------------------------------
+
+Estructura: AirPlayButton  (Archivo: UI/Components/AirPlayButton.swift)
+  Qué hace: Componente puente de UIKit (AVRoutePickerView) que muestra el selector nativo de AirPlay del sistema iOS dentro de SwiftUI.
+  Contenido (métodos y propiedades calculadas):
+    - makeUIView (Método): Crea y configura el selector nativo AVRoutePickerView de UIKit priorizando dispositivos de vídeo AirPlay.
+    - updateUIView (Método): Actualiza los colores de tinte del selector AirPlay cuando cambian las propiedades de la vista SwiftUI.
+
+Estructura: CastDeviceButton  (Archivo: UI/Components/AirPlayButton.swift)
+  Qué hace: Botón reutilizable de barra superior para abrir el selector de dispositivos de envío a pantalla (Google Cast / Chromecast y AirPlay).
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: CastDevicesSheet  (Archivo: UI/Components/AirPlayButton.swift)
+  Qué hace: Hoja modal que lista los dispositivos Chromecast detectados en la red local, permite conectar o desconectar el envío y ofrece acceso al selector AirPlay.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: PlayerTrackOption  (Archivo: UI/Components/AudioSubtitlesSheet.swift)
+  Qué hace: Estructura que representa una pista seleccionable de audio o subtítulos dentro del reproductor VLC.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: AudioSubtitlesSheet  (Archivo: UI/Components/AudioSubtitlesSheet.swift)
+  Qué hace: Hoja modal del reproductor que permite al usuario cambiar la pista de audio o activar/desactivar subtítulos.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: MediaPosterItem  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Tarjeta visual reutilizable con póster vertical, valoración y título para mostrar una película o serie en carruseles y cuadrículas.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: MediaHorizontalRow  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Fila horizontal desplazable con encabezado de sección que muestra una colección de tarjetas MediaPosterItem.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: PlatformItemView  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Tarjeta visual clicable con el logotipo de una plataforma de streaming para acceder a su catálogo.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: OfflineStateView  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Vista de estado sin conexión o error de red con mensaje explicativo y botón para reintentar la carga.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: HeroBannerView  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Carrusel superior panorámico con rotación automática cada 5 segundos que destaca las tendencias principales.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: EpisodeRowItemView  (Archivo: UI/Components/CommonComponents.swift)
+  Qué hace: Fila visual de episodio con miniatura, duración, número, título y sinopsis resumida.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: ContinueWatchingRow  (Archivo: UI/Components/ContinueWatchingRow.swift)
+  Qué hace: Sección horizontal de la pantalla Inicio que muestra las películas y series empezadas por la cuenta activa.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: ContinueWatchingCard  (Archivo: UI/Components/ContinueWatchingRow.swift)
+  Qué hace: Tarjeta individual de Continuar viendo con miniatura, barra de progreso, minutos restantes y botón rápido para retirarla.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: StreamSelectorSheet  (Archivo: UI/Components/StreamSelectorSheet.swift)
+  Qué hace: Hoja modal que muestra las fuentes de vídeo encontradas con filtros rápidos por idioma, calidad o proveedor y opción de descarga.
+  Contenido (métodos y propiedades calculadas):
+    - filteredStreams (Propiedad calculada): Filtra las fuentes disponibles según el criterio activo (Real-Debrid, idioma, calidad o proveedor).
+
+Estructura: StreamRowCard  (Archivo: UI/Components/StreamSelectorSheet.swift)
+  Qué hace: Fila visual que muestra una fuente de vídeo individual con etiquetas de calidad, idioma, servidor, opción de reproducción y botón opcional de descarga.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+--------------------------------------------------------------------------------
+8. PANTALLAS DE LA APLICACIÓN
+--------------------------------------------------------------------------------
+
+Estructura: CatalogView  (Archivo: UI/Screens/CatalogView.swift)
+  Qué hace: Pantalla de catálogo general de Películas o Series con cuadrícula paginada y botón flotante redondo de filtros en la esquina inferior derecha.
+  Contenido (métodos y propiedades calculadas):
+    - activeFilterCount (Propiedad calculada): Calcula cuántos filtros de catálogo están modificados respecto a sus valores por defecto para mostrar el badge en el botón flotante.
+
+Estructura: CatalogFiltersSheet  (Archivo: UI/Screens/CatalogView.swift)
+  Qué hace: Hoja modal que permite configurar y restablecer los filtros de ordenación, género, plataforma y festividad del catálogo.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: DownloadsView  (Archivo: UI/Screens/DownloadsView.swift)
+  Qué hace: Pantalla que muestra el espacio libre del dispositivo y permite reproducir (desde el último minuto guardado) o eliminar archivos descargados offline.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: EpisodeDetailView  (Archivo: UI/Screens/EpisodeDetailView.swift)
+  Qué hace: Pantalla de detalle de un episodio concreto de serie, encargada de buscar sus fuentes de reproducción y abrir el reproductor desde el minuto guardado.
+  Contenido (métodos y propiedades calculadas):
+    - loadStreamsAndShow (Método): Abre la hoja selectora de fuentes y busca streams disponibles para la temporada y episodio actuales.
+    - playOption (Método): Resuelve el enlace seleccionado (usando Real-Debrid si es magnet) y lanza el reproductor para el episodio.
+
+Estructura: HomeView  (Archivo: UI/Screens/HomeView.swift)
+  Qué hace: Pantalla principal de Inicio con banner de tendencias, Continuar viendo de la cuenta, recomendaciones basadas en lo último visto y filas de películas y series.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: LoginView  (Archivo: UI/Screens/LoginView.swift)
+  Qué hace: Pantalla de acceso y registro de cuenta con logotipo oficial, alternancia entre inicio de sesión y creación de usuario, validación y enlace directo con Supabase Auth.
+  Contenido (métodos y propiedades calculadas):
+    - submit (Método): Valida los campos del formulario y ejecuta el inicio de sesión o el registro contra Supabase Auth.
+
+Estructura: AuthTextField  (Archivo: UI/Screens/LoginView.swift)
+  Qué hace: Campo de texto reutilizable con icono izquierdo y estilo oscuro Amethyst para formularios de inicio de sesión y registro.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: AuthSecureField  (Archivo: UI/Screens/LoginView.swift)
+  Qué hace: Campo de contraseña seguro reutilizable con icono izquierdo y estilo oscuro Amethyst para formularios de autenticación.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: MediaDetailView  (Archivo: UI/Screens/MediaDetailView.swift)
+  Qué hace: Pantalla de ficha completa de una película o serie: muestra cabecera, metadatos, botones de reproducción, Mi Lista, Visto y Mis Listas, proveedores en España, temporadas/episodios y sugerencias.
+  Contenido (métodos y propiedades calculadas):
+    - canonicalItem (Propiedad calculada): Construye la versión canónica de MediaItem con el ID TMDB resuelto y tipo normalizado para persistir de forma consistente en Supabase.
+    - loadAllDetails (Método): Carga en paralelo todos los metadatos de la ficha (detalles TMDB, episodios si es serie, proveedores ES, recomendaciones, IMDb ID y estado favorito/visto).
+    - loadSeasonEpisodes (Método): Descarga desde TMDB el listado de episodios correspondiente a la temporada seleccionada.
+    - loadStreamsAndShow (Método): Reproduce directamente el archivo local si el título está descargado offline; si no, abre el selector y busca fuentes online.
+    - playStreamOption (Método): Resuelve la URL final de la fuente elegida (vía Real-Debrid si es magnet), recupera la última posición guardada y lanza PlayerView.
+    - toggleFavorite (Método): Alterna el estado de favorito del título actual y sincroniza el cambio en la tabla favorites de Supabase.
+    - toggleWatched (Método): Alterna el estado de visto del título actual sincronizándolo en almacenamiento local por cuenta y en Supabase.
+
+Estructura: PlatformCatalogView  (Archivo: UI/Screens/PlatformCatalogView.swift)
+  Qué hace: Pantalla que muestra el catálogo paginado de una plataforma de streaming específica con filtros por tipo y género.
+  Contenido (métodos y propiedades calculadas):
+    - load (Método): Carga una página del catálogo de la plataforma OTT aplicando el filtro de tipo y género seleccionados.
+
+Estructura: PlayerView  (Archivo: UI/Screens/PlayerView.swift)
+  Qué hace: Pantalla del reproductor de vídeo a pantalla completa con interfaz minimalista (botón central de reproducción/pausa, doble toque de 10 segundos, auto-ocultado, pista de audio/subtítulos, envío a Google Cast y aviso de reanudación).
+  Contenido (métodos y propiedades calculadas):
+    - seekFeedbackPill (Método): Construye la cápsula visual temporal que confirma el salto de ±10 s al hacer doble toque.
+    - toggleControlsVisibility (Método): Alterna la visibilidad de la superposición de controles y reprograma el auto-ocultado si está reproduciendo.
+    - triggerDoubleTapSeek (Método): Ejecuta un salto de 10 segundos hacia atrás o hacia delante tras un doble toque y muestra feedback visual breve.
+    - scheduleAutoHide (Método): Programa una tarea asíncrona que oculta automáticamente los controles tras 3,5 segundos de inactividad durante la reproducción.
+    - cancelAutoHide (Método): Cancela cualquier temporizador pendiente de auto-ocultado de la interfaz del reproductor.
+    - formatTime (Método): Formatea una duración en segundos al formato reloj "MM:SS" o "H:MM:SS".
+
+Estructura: VLCVideoSurfaceView  (Archivo: UI/Screens/PlayerView.swift)
+  Qué hace: Vista puente de UIKit que proporciona la superficie nativa negra donde VLCKit dibuja los fotogramas del vídeo.
+  Contenido (métodos y propiedades calculadas):
+    - makeUIView (Método): Crea la vista UIView negra nativa de UIKit y la asigna como superficie drawable de VLCMediaPlayer.
+    - updateUIView (Método): Garantiza que VLCMediaPlayer mantenga vinculada la vista UIView activa ante actualizaciones de SwiftUI.
+
+Clase: VLCPlayerViewModel  (Archivo: UI/Screens/PlayerView.swift)
+  Qué hace: Controlador principal del reproductor VLCKit: gestiona las URLs candidatas, el salto verificado al minuto guardado, el temporizador de sincronización de tiempo/duración, el buffering inteligente, el cambio a Chromecast, las pistas y el guardado periódico de progreso.
+  Contenido (métodos y propiedades calculadas):
+    - init (Método): Inicializa el ViewModel del reproductor VLC asignando el delegado de eventos de VLCMediaPlayer.
+    - start (Método): Configura la cola de URLs candidatas, posición inicial y renderer Google Cast opcional, iniciando la reproducción.
+    - switchRenderer (Método): Transfiere la reproducción en curso hacia un dispositivo Google Cast o la devuelve a la pantalla local conservando el minuto actual.
+    - loadCurrentUrl (Método): Carga y reproduce la URL correspondiente al índice actual de candidateUrls con opciones de caché de red, :start-time y Chromecast.
+    - showResumeBanner (Método): Muestra un aviso visual temporal indicando el minuto exacto desde el que se está reanudando la reproducción.
+    - startSyncTimer (Método): Inicia un temporizador cada 0,5 segundos para sincronizar tiempo, duración real y estado de buffering con VLCKit.
+    - pollPlaybackState (Método): Consulta el estado real de VLCMediaPlayer para actualizar progreso, duración (con respaldo HLS), verificar reanudación y guardar progreso periódico.
+    - applyPendingSeekIfNeeded (Método): Aplica y verifica el salto inicial pendiente (reanudación de "Continuar viendo" o cambio de Chromecast), reintentando hasta que VLCKit confirme realmente el avance a la posición objetivo.
+    - togglePlayPause (Método): Alterna entre pausa y reproducción activa en VLCMediaPlayer actualizando inmediatamente el estado visual.
+    - seekBy (Método): Desplaza la reproducción de forma relativa sumando o restando segundos respecto a la posición actual.
+    - seekTo (Método): Posiciona el reproductor VLC en un segundo exacto dentro de la línea de tiempo del vídeo.
+    - loadTrackOptions (Método): Lee las pistas de audio y subtítulos disponibles actualmente en VLCMediaPlayer para mostrarlas en la hoja de selección.
+    - selectAudio (Método): Activa la pista de audio elegida por el usuario en el reproductor VLC.
+    - selectSubtitle (Método): Selecciona una pista de subtítulos en VLC o los desactiva por completo si se recibe nil.
+    - saveProgress (Método): Persiste el progreso actual en local y Supabase, y marca automáticamente el título como visto si alcanza o supera el 90%.
+    - cleanup (Método): Detiene el temporizador de sincronización y VLCMediaPlayer, libera el renderer Cast y desvincula el delegado al cerrar.
+    - mediaPlayerStateChanged (Método): Delegado Objective-C de VLCKit invocado cuando cambia el estado del reproductor (playing, paused, opening, error, ended).
+    - mediaPlayerTimeChanged (Método): Delegado Objective-C de VLCKit invocado al avanzar el reloj de reproducción para actualizar tiempo actual y duración total.
+
+Estructura: ProfileView  (Archivo: UI/Screens/ProfileView.swift)
+  Qué hace: Pantalla de perfil de la cuenta: muestra datos del usuario, accesos a Vistos y Descargas, configuración de Real-Debrid, Mi Lista con eliminación de elementos, Mis Listas personalizadas e importación por código y cierre de sesión.
+  Contenido (métodos y propiedades calculadas):
+    - canEditList (Método): Comprueba si la lista personalizada pertenece al usuario actual y puede editarse.
+    - removeFromMyList (Método): Elimina una película o serie de "Mi Lista" (favoritos) tanto en Supabase como en el estado local de la interfaz.
+    - removeFromCustomList (Método): Elimina una película o serie de una lista personalizada en Supabase y actualiza inmediatamente el listado mostrado.
+
+Estructura: SearchView  (Archivo: UI/Screens/SearchView.swift)
+  Qué hace: Pantalla de exploración y búsqueda por texto en tiempo real con acceso a plataformas, filtros de categoría y cuadrícula de colecciones editoriales.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: CollectionCardView  (Archivo: UI/Screens/SearchView.swift)
+  Qué hace: Tarjeta visual con imagen de fondo oscurecida y etiqueta para mostrar cada saga o colección editorial en la pantalla Buscar.
+  Contenido: Define propiedades de datos o interfaz declarativa sin métodos auxiliares propios.
+
+Estructura: WatchedListView  (Archivo: UI/Screens/WatchedListView.swift)
+  Qué hace: Pantalla del historial de películas y series marcadas como vistas por la cuenta activa, con filtro segmentado por tipo, recarga y eliminación sincronizada con Supabase.
+  Contenido (métodos y propiedades calculadas):
+    - filteredItems (Propiedad calculada): Filtra el historial de títulos vistos según el selector segmentado ("Todo", "Películas" o "Series").
+    - reloadWatched (Método): Descarga desde Supabase el historial actualizado de títulos vistos de la cuenta activa y sincroniza ProfileState.
+    - removeWatchedItem (Método): Elimina un título del historial de vistos en Supabase y actualiza inmediatamente la vista y el contador del perfil.
+
+================================================================================
+FIN DEL INFORME
+================================================================================

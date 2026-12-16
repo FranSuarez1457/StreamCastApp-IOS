@@ -2,9 +2,10 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject var router: AppRouter
+    @EnvironmentObject var supabase: SupabaseClient
     @EnvironmentObject var network: NetworkMonitor
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var state = HomeState.shared
+    @ObservedObject private var state = HomeState.shared
 
     var body: some View {
         Group {
@@ -27,6 +28,12 @@ struct HomeView: View {
                         ContinueWatchingRow(
                             items: state.continueWatching,
                             onResume: { entity in
+                                let normalizedType = MediaItem.normalizeMediaType(entity.type)
+                                let isSeries = normalizedType == "serie"
+                                let extractedTmdbId = MediaItem.extractTmdbId(from: entity.mediaId)
+                                let resumePositionMs = entity.currentPositionMs > 0
+                                    ? entity.currentPositionMs
+                                    : Int64(entity.currentMinute) * 60_000
                                 if let videoUrl = entity.videoUrl, !videoUrl.isEmpty {
                                     router.launchPlayer(
                                         PlayerLaunchPayload(
@@ -35,13 +42,13 @@ struct HomeView: View {
                                             alternativeUrls: [],
                                             posterUrl: entity.posterUrl,
                                             mediaId: entity.mediaId,
-                                            mediaType: entity.type ?? "movie",
-                                            startPositionMs: entity.currentPositionMs,
+                                            mediaType: normalizedType,
+                                            startPositionMs: resumePositionMs,
                                             seriesImdbId: nil,
-                                            seriesTmdbId: Int(entity.mediaId),
-                                            seasonNumber: nil,
-                                            episodeNumber: nil,
-                                            seriesTitle: nil
+                                            seriesTmdbId: extractedTmdbId,
+                                            seasonNumber: entity.season,
+                                            episodeNumber: entity.episode,
+                                            seriesTitle: isSeries ? entity.title : nil
                                         )
                                     )
                                 } else {
@@ -49,8 +56,9 @@ struct HomeView: View {
                                         MediaItem(
                                             id: entity.mediaId,
                                             title: entity.title ?? "",
-                                            type: entity.type ?? "movie",
-                                            posterUrl: entity.posterUrl
+                                            type: normalizedType,
+                                            posterUrl: entity.posterUrl,
+                                            link: entity.mediaId
                                         )
                                     ))
                                 }
@@ -119,8 +127,8 @@ struct HomeView: View {
                 CastDeviceButton()
             }
         }
-        .task {
-            await state.loadIfNeeded()
+        .task(id: supabase.userId) {
+            await state.loadIfNeeded(force: !state.hasLoaded)
         }
         .onAppear {
             if state.hasLoaded {

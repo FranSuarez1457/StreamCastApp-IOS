@@ -109,7 +109,7 @@ struct ProfileView: View {
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 12) {
-                                ForEach(state.savedList) { item in
+                                ForEach(state.savedList, id: \.uniqueIdentityKey) { item in
                                     ZStack(alignment: .topLeading) {
                                         MediaPosterItem(item: item) {
                                             router.navigate(to: .mediaDetail(item))
@@ -291,7 +291,7 @@ struct ProfileView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         List {
-                            ForEach(selectedListItems) { item in
+                            ForEach(selectedListItems, id: \.uniqueIdentityKey) { item in
                                 HStack(spacing: 12) {
                                     Button {
                                         selectedList = nil
@@ -401,9 +401,13 @@ struct ProfileView: View {
      */
     private func removeFromMyList(_ item: MediaItem) async {
         withAnimation {
-            state.savedList.removeAll { $0.id == item.id }
+            state.savedList.removeAll { $0.matches(item) }
         }
-        try? await supabase.removeFavorite(mediaId: item.id)
+        do {
+            try await supabase.removeFavorite(mediaId: item.remoteKey, title: item.title)
+        } catch {
+            await state.loadAll()
+        }
     }
 
     /**
@@ -414,8 +418,13 @@ struct ProfileView: View {
      */
     private func removeFromCustomList(list: UserListRecord, item: MediaItem) async {
         withAnimation {
-            selectedListItems.removeAll { $0.id == item.id }
+            selectedListItems.removeAll { $0.matches(item) }
         }
-        try? await supabase.removeMediaFromList(listId: list.id, mediaId: item.id)
+        do {
+            try await supabase.removeMediaFromList(listId: list.id, mediaId: item.remoteKey)
+            await state.loadAll()
+        } catch {
+            selectedListItems = (try? await supabase.getListItems(listId: list.id)) ?? selectedListItems
+        }
     }
 }

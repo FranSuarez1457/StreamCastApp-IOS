@@ -45,12 +45,12 @@ struct PlatformCatalogView: View {
 
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(items) { item in
+                    ForEach(items, id: \.uniqueIdentityKey) { item in
                         MediaPosterItem(item: item, width: 110) {
                             router.navigate(to: .mediaDetail(item))
                         }
                         .onAppear {
-                            if item.id == items.last?.id {
+                            if item.uniqueIdentityKey == items.last?.uniqueIdentityKey {
                                 Task { await load(reset: false) }
                             }
                         }
@@ -95,8 +95,8 @@ struct PlatformCatalogView: View {
             if fetched.isEmpty {
                 isLastPage = true
             } else {
-                let ids = Set(items.map(\.id))
-                items.append(contentsOf: fetched.filter { !ids.contains($0.id) })
+                let ids = Set(items.map(\.uniqueIdentityKey))
+                items.append(contentsOf: fetched.filter { !ids.contains($0.uniqueIdentityKey) })
                 page += 1
             }
         }

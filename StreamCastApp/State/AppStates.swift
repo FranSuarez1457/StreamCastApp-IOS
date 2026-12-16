@@ -54,6 +54,9 @@ final class HomeState: ObservableObject {
             if let lastWatched = watched?.first, let tid = lastWatched.tmdbId {
                 self.becauseYouWatchedTitle = "Porque viste \(lastWatched.title)"
                 self.becauseYouWatchedItems = (try? await TmdbClient.shared.getRecommendations(tmdbId: tid, isSeries: lastWatched.isSeries)) ?? []
+            } else {
+                self.becauseYouWatchedTitle = nil
+                self.becauseYouWatchedItems = []
             }
 
             self.hasLoaded = true
@@ -64,10 +67,21 @@ final class HomeState: ObservableObject {
     }
 
     /**
-     * Actualiza únicamente la fila "Continuar viendo" fusionando progreso local y remoto.
+     * Actualiza únicamente la fila "Continuar viendo" fusionando progreso local y remoto de la cuenta activa.
      */
     func refreshContinueWatching() async {
         self.continueWatching = await MediaRepository.shared.getContinueWatchingMerged()
+    }
+
+    /**
+     * Limpia los datos específicos de la cuenta en la pantalla de Inicio al cerrar sesión o cambiar de usuario.
+     */
+    func resetForAccountChange() {
+        continueWatching = []
+        becauseYouWatchedTitle = nil
+        becauseYouWatchedItems = []
+        hasLoaded = false
+        errorMessage = nil
     }
 }
 
@@ -249,6 +263,11 @@ final class SearchState: ObservableObject {
      */
     private init() {}
 
+    /**
+     * Filtra los resultados de búsqueda actuales según el chip de tipo activo ("Todo", "Películas" o "Series").
+     *
+     * @return Arreglo de MediaItem que cumplen el filtro de tipo seleccionado.
+     */
     var filteredResults: [MediaItem] {
         switch selectedFilterType {
         case "Películas": return results.filter { $0.isMovie }
@@ -285,8 +304,8 @@ final class SearchState: ObservableObject {
             if fetched.isEmpty {
                 isLastPage = true
             } else {
-                let existingIds = Set(results.map(\.id))
-                results.append(contentsOf: fetched.filter { !existingIds.contains($0.id) })
+                let existingIds = Set(results.map(\.uniqueIdentityKey))
+                results.append(contentsOf: fetched.filter { !existingIds.contains($0.uniqueIdentityKey) })
                 currentPage += 1
             }
         } catch {
@@ -302,6 +321,11 @@ final class CatalogStateHolder: ObservableObject {
     var isMovie: Bool { type == "movie" }
 
     let sortOptions = ["Populares", "Mejor valoradas", "Más recientes", "A - Z"]
+    /**
+     * Devuelve el catálogo de opciones de género en español disponibles según si el contenedor muestra películas o series.
+     *
+     * @return Arreglo de nombres de género incluyendo "Todos los géneros" al inicio.
+     */
     var genreOptions: [String] {
         if isMovie {
             return ["Todos los géneros", "Acción", "Aventura", "Animación", "Ciencia Ficción", "Comedia", "Crimen", "Documental", "Drama", "Familia", "Fantasía", "Misterio", "Romance", "Terror", "Suspense", "Bélica", "Western"]
@@ -391,16 +415,30 @@ final class ProfileState: ObservableObject {
      * Carga en paralelo desde Supabase los favoritos, títulos vistos, listas personalizadas y la clave Real-Debrid del usuario.
      */
     func loadAll() async {
+        guard SupabaseClient.shared.userId != nil else {
+            resetForAccountChange()
+            return
+        }
         isLoading = true
-        async let favs = try? SupabaseClient.shared.getFavorites()
-        async let watched = try? SupabaseClient.shared.getWatched()
-        async let lists = try? SupabaseClient.shared.getUserLists()
-        _ = try? await SupabaseClient.shared.fetchRealDebridKey()
+        async let favsTask: [MediaItem]? = try? SupabaseClient.shared.getFavorites()
+        async let watchedTask: [MediaItem]? = try? SupabaseClient.shared.getWatched()
+        async let listsTask: [UserListRecord]? = try? SupabaseClient.shared.getUserLists()
+        await SupabaseClient.shared.refreshUserProfile()
 
-        let (f, w, l) = await (favs, watched, lists)
-        self.savedList = f ?? []
-        self.watchedList = w ?? []
-        self.userLists = l ?? []
+        let (f, w, l) = await (favsTask, watchedTask, listsTask)
+        if let f { self.savedList = f }
+        if let w { self.watchedList = w }
+        if let l { self.userLists = l }
+        isLoading = false
+    }
+
+    /**
+     * Limpia las colecciones en memoria del perfil al cerrar sesión o cambiar de cuenta.
+     */
+    func resetForAccountChange() {
+        savedList = []
+        watchedList = []
+        userLists = []
         isLoading = false
     }
 }

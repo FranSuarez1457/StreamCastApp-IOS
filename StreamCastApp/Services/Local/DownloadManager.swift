@@ -14,6 +14,11 @@ final class DownloadManager: NSObject, ObservableObject {
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
+    /**
+     * Obtiene (y crea si no existe) el directorio local `StreamCastDownloads` dentro de Documents para almacenar archivos descargados.
+     *
+     * @return URL local del directorio de descargas de la aplicación.
+     */
     private var downloadsDirectory: URL {
         let docs = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = docs.appendingPathComponent("StreamCastDownloads", isDirectory: true)

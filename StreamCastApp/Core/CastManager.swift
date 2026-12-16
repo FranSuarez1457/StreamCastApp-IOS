@@ -36,14 +36,29 @@ final class CastManager: NSObject, ObservableObject {
     private var discoverers: [VLCRendererDiscoverer] = []
     private var routeObserver: NSObjectProtocol?
 
+    /**
+     * Indica si actualmente hay un dispositivo Google Cast / Chromecast seleccionado para envío.
+     *
+     * @return true si existe un dispositivo Chromecast activo; false en caso contrario.
+     */
     var isCastingToChromecast: Bool {
         activeCastDevice != nil
     }
 
+    /**
+     * Indica si la reproducción está siendo enviada a cualquier pantalla externa (Chromecast o AirPlay).
+     *
+     * @return true si Chromecast o AirPlay están activos; false si se reproduce en local.
+     */
     var isAnyCastActive: Bool {
         activeCastDevice != nil || isExternalPlaybackActive
     }
 
+    /**
+     * Obtiene el nombre visible del dispositivo externo conectado actualmente (priorizando Chromecast sobre AirPlay).
+     *
+     * @return Nombre del televisor o dispositivo conectado, o nil si no hay conexión externa.
+     */
     var activeDisplayName: String? {
         activeCastDevice?.name ?? connectedDeviceName
     }

@@ -135,6 +135,11 @@ struct EpisodeDetailView: View {
         }
 
         let alts = streams.filter { $0.videoUrl.hasPrefix("http") && $0.videoUrl != finalUrl }.prefix(4).map(\.videoUrl)
+        let savedPos = await MediaRepository.shared.getSavedPositionMs(
+            mediaId: seriesTmdbId,
+            season: episode.seasonNumber,
+            episode: episode.episodeNumber
+        )
         router.launchPlayer(
             PlayerLaunchPayload(
                 videoUrl: finalUrl,
@@ -143,7 +148,7 @@ struct EpisodeDetailView: View {
                 posterUrl: posterUrl,
                 mediaId: seriesTmdbId,
                 mediaType: "serie",
-                startPositionMs: 0,
+                startPositionMs: savedPos,
                 seriesImdbId: imdbId,
                 seriesTmdbId: Int(seriesTmdbId),
                 seasonNumber: episode.seasonNumber,
