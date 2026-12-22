@@ -1,0 +1,10 @@
+# Local API credentials
+StreamCastApp/Secretos.plist
+
+# macOS metadata
+.DS_Store
+._*
+
+# Xcode user-specific state
+**/xcuserdata/
+*.xcuserstate
